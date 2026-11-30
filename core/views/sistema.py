@@ -6,37 +6,38 @@ fatia da divisao por dominio da Fase 3 -- com ela, _legacy.py fica vazio.
 """
 
 import csv
+import json
+from datetime import date, timedelta
 
 from django.conf import settings
+from django.core.paginator import Paginator
 from django.db import IntegrityError
+from django.db.models import Avg, Count, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_POST
 
+from apps.core_domain.permissions import mapa_permissoes_por_nivel, usuario_tem_permissao
+from core.auth_decorators import permissao_requerida, staff_required
 from core.dev_builders import build_fake_screen_list, build_mocked_screen_payload
 from core.forms import AlterarSenhaForm, MeuPerfilForm, PacientePerfilForm, UsuarioSistemaForm
 from core.importer import process_appointment_file
-from core.models import Agendamento, EncaixePaciente, NivelAcessoPermissao, Paciente, UsuarioSistema
-from core.auth_decorators import permissao_requerida, staff_required
+from core.models import (
+    Agendamento,
+    EncaixePaciente,
+    NivelAcessoPermissao,
+    Paciente,
+    PesquisaSatisfacao,
+    UsuarioSistema,
+)
 from core.services import (
     get_auditoria_percurso_context,
-    get_dashboard_monitoramento_context,
     get_screen_context,
     list_patient_screens,
 )
-
-
-def _usuario_logado(request):
-
-    """Busca o UsuarioSistema da sessao atual (ou None se nao ha ninguem
-    logado) -- usado pelas telas do sistema interno pra exibir nome/cargo
-    no cabecalho sem precisar repetir essa consulta em cada view."""
-
-    uid = request.session.get("staff_usuario_id")
-
-    return UsuarioSistema.objects.filter(pk=uid).first() if uid else None
 
 
 @xframe_options_sameorigin
@@ -47,17 +48,9 @@ def dashboard_monitoramento_view(request):
 
     """Renderiza o dashboard de monitoramento com dados reais do banco."""
 
-    from datetime import date, datetime, timedelta
+    hoje = timezone.localdate()
 
-
-
-    from core.models import EncaixePaciente
-
-
-
-    hoje = date.today()
-
-    agora = datetime.now()
+    agora = timezone.localtime()
 
 
 
@@ -81,7 +74,7 @@ def dashboard_monitoramento_view(request):
 
 
 
-    usuario = _usuario_logado(request)
+    usuario = request.staff_usuario
 
 
 
@@ -187,13 +180,42 @@ def dashboard_monitoramento_view(request):
 
 
 
-        "usuario_logado": usuario,
-
-        "interno": request.GET.get("interno") == "1",
-
     }
 
     return render(request, "system/dashboard_monitoramento.html", context)
+
+
+# Turnos do dashboard, pela hora (local) em que o encaixe foi criado.
+_TURNOS = {
+    "MANHA": Q(criado_em__hour__lt=12),
+    "TARDE": Q(criado_em__hour__gte=12, criado_em__hour__lt=18),
+    "NOITE": Q(criado_em__hour__gte=18),
+}
+
+
+def _filtro_turno(shift: str) -> Q:
+    """Q do turno informado; turno vazio ou desconhecido nao filtra nada."""
+    return _TURNOS.get(shift, Q())
+
+
+def _encaixes_filtrados_metricas(request):
+    """Aplica os filtros da tela de monitoramento (periodo, turno e tipo de
+    atendimento), compartilhados pela API de metricas e pela exportacao CSV.
+    Sem periodo informado, considera so o dia de hoje."""
+    start_date = request.GET.get("start_date")
+    end_date = request.GET.get("end_date")
+    shift = request.GET.get("shift", "").upper()
+    service_type = request.GET.get("service_type", "").upper()
+    qs = EncaixePaciente.objects.filter(_filtro_turno(shift))
+    if start_date:
+        qs = qs.filter(data_atendimento__gte=start_date)
+    if end_date:
+        qs = qs.filter(data_atendimento__lte=end_date)
+    if not start_date and not end_date:
+        qs = qs.filter(data_atendimento=timezone.localdate())
+    if service_type and service_type != "TODOS":
+        qs = qs.filter(tipos_atendimento__tipo__iexact=service_type)
+    return qs, start_date, end_date, shift, service_type
 
 
 @staff_required
@@ -201,35 +223,14 @@ def dashboard_metrics_api(request):
     """Endpoint JSON usado pelos graficos do dashboard de monitoramento:
     aplica os mesmos filtros da tela (periodo, turno, tipo de atendimento)
     e devolve totais, percentuais e a serie historica dos ultimos dias."""
-    from datetime import date, timedelta
-    from django.db.models import Count, Avg, Q, F, DurationField, ExpressionWrapper, Value
-    from django.db.models.functions import ExtractEpoch
-    start_date = request.GET.get("start_date")
-    end_date = request.GET.get("end_date")
-    shift = request.GET.get("shift", "").upper()
-    service_type = request.GET.get("service_type", "").upper()
-    qs = EncaixePaciente.objects.all()
-    if start_date:
-        qs = qs.filter(data_atendimento__gte=start_date)
-    if end_date:
-        qs = qs.filter(data_atendimento__lte=end_date)
-    if not start_date and not end_date:
-        qs = qs.filter(data_atendimento=date.today())
-    if shift == "MANHA":
-        qs = qs.filter(criado_em__hour__lt=12)
-    elif shift == "TARDE":
-        qs = qs.filter(criado_em__hour__gte=12, criado_em__hour__lt=18)
-    elif shift == "NOITE":
-        qs = qs.filter(criado_em__hour__gte=18)
-    if service_type and service_type != "TODOS":
-        qs = qs.filter(tipos_atendimento__tipo__iexact=service_type)
+    qs, start_date, end_date, shift, service_type = _encaixes_filtrados_metricas(request)
     total = qs.count()
     concluidos = qs.filter(status=EncaixePaciente.Status.CONCLUIDO).count()
     aguardando = qs.filter(status=EncaixePaciente.Status.AGUARDANDO).count()
     atendimento = qs.filter(status=EncaixePaciente.Status.ATENDIMENTO).count()
     absenteismo_count = qs.filter(status=EncaixePaciente.Status.CONCLUIDO, justificativa__icontains="falta").count()
     absenteismo_pct = round((absenteismo_count / total * 100) if total else 0)
-    hoje = date.today()
+    hoje = timezone.localdate()
     ref_start = start_date or (hoje - timedelta(days=6)).isoformat()
     ref_end = end_date or hoje.isoformat()
     s = date.fromisoformat(ref_start)
@@ -271,15 +272,9 @@ def dashboard_metrics_api(request):
     prev_days = max(delta, 1)
     prev_s = s - timedelta(days=prev_days + 1)
     prev_e = s - timedelta(days=1)
-    prev_filter = Q(data_atendimento__gte=prev_s, data_atendimento__lte=prev_e)
-    if shift:
-        if shift == "MANHA":
-            prev_filter &= Q(criado_em__hour__lt=12)
-        elif shift == "TARDE":
-            prev_filter &= Q(criado_em__hour__gte=12, criado_em__hour__lt=18)
-        elif shift == "NOITE":
-            prev_filter &= Q(criado_em__hour__gte=18)
-    prev_qs = EncaixePaciente.objects.filter(prev_filter)
+    prev_qs = EncaixePaciente.objects.filter(
+        _filtro_turno(shift), data_atendimento__gte=prev_s, data_atendimento__lte=prev_e
+    )
     prev_total = prev_qs.count()
     prev_abs_count = prev_qs.filter(
         status=EncaixePaciente.Status.CONCLUIDO, justificativa__icontains="falta"
@@ -317,12 +312,9 @@ def qualidade_metrics_api(request):
     """Endpoint JSON com as metricas de qualidade (notas medias por
     categoria da pesquisa de satisfacao) usado pela tela de Gestao de
     Qualidade."""
-    from datetime import date, timedelta
-    from django.db.models import Count, Avg
-    from apps.core_domain.models import PesquisaSatisfacao
 
     days = int(request.GET.get("days", 30))
-    start_date = date.today() - timedelta(days=days)
+    start_date = timezone.localdate() - timedelta(days=days)
     qs = PesquisaSatisfacao.objects.filter(criado_em__date__gte=start_date)
 
     total = qs.count()
@@ -387,7 +379,7 @@ def qualidade_metrics_api(request):
         {
             "title": "Nota Média",
             "value": f"{avg_nota:.1f}",
-            "badge": f"de 5 estrelas",
+            "badge": "de 5 estrelas",
             "badge_color": "blue",
             "bar_color": "bg-blue-600",
             "bar_width": avg_pct,
@@ -447,7 +439,6 @@ def configuracoes_view(request):
 
     """Manage access settings and persist institutional users."""
 
-    from apps.core_domain.permissions import usuario_tem_permissao
 
     usuario_id = request.session.get("staff_usuario_id")
 
@@ -531,7 +522,6 @@ def configuracoes_view(request):
 
     # Paginação: 10 usuários por página
 
-    from django.core.paginator import Paginator
 
     paginator = Paginator(todos_usuarios, 10)
 
@@ -541,7 +531,6 @@ def configuracoes_view(request):
 
 
 
-    from apps.core_domain.permissions import mapa_permissoes_por_nivel
 
     context = {
 
@@ -567,15 +556,11 @@ def configuracoes_view(request):
 
         "salvar_permissoes_url": reverse("salvar-permissoes-nivel"),
 
-        "usuario_logado": usuario_logado,
-
         "usuarios_ativos": todos_usuarios.filter(usuario_ativo=True).count(),
 
         "abrir_gestao_usuarios": request.GET.get("modulo") == "usuarios" or request.method == "POST",
 
         "resultado": request.GET.get("resultado", ""),
-
-        "interno": request.GET.get("interno") == "1",
 
         "configuracoes_action_url": (
 
@@ -613,7 +598,6 @@ def salvar_permissoes_nivel_view(request):
     """Persiste as permissões de um nível de acesso (Controle de Níveis de
     Acesso, em Configurações). Somente Super Admin pode alterar — editar a
     própria hierarquia é mais sensível que gerenciar usuários."""
-    import json
 
     usuario = request.staff_usuario
     if usuario.nivel_acesso != UsuarioSistema.NivelAcesso.SUPER_ADMIN:
@@ -741,11 +725,7 @@ def auditoria_percurso_seguranca_view(request):
 
     """Thin view for the audit screen, keeping business data in services."""
 
-    from datetime import date
-
-
-
-    hoje = date.today()
+    hoje = timezone.localdate()
 
 
 
@@ -797,10 +777,6 @@ def auditoria_percurso_seguranca_view(request):
 
     context = get_auditoria_percurso_context(filtros)
 
-    context["interno"] = request.GET.get("interno") == "1"
-
-    context["usuario_logado"] = _usuario_logado(request)
-
 
 
     context["total_agendamentos"] = Agendamento.objects.filter(data_agendamento=hoje).count()
@@ -819,7 +795,6 @@ def auditoria_percurso_seguranca_view(request):
 
     context["resultado_import"] = resultado_import
 
-    from core.models import EncaixePaciente
     STATUS_DISPLAY = {
         EncaixePaciente.Status.VALIDACAO: "EM VALIDAÇÃO",
         EncaixePaciente.Status.AGUARDANDO: "AGUARDANDO",
@@ -1020,13 +995,7 @@ def gestao_qualidade_view(request):
     """Tela de Gestao de Qualidade -- so renderiza o shell; os numeros em
     si vem via qualidade_metrics_api, consumido pelo JS da pagina."""
 
-    return render(request, 'system/gestao_qualidade.html', {
-
-        "interno": request.GET.get("interno") == "1",
-
-        "usuario_logado": _usuario_logado(request),
-
-    })
+    return render(request, "system/gestao_qualidade.html")
 
 
 @xframe_options_sameorigin
@@ -1083,7 +1052,7 @@ def meu_perfil_view(request):
 
 
 
-    def _ctx(interno, usuario, paciente, form, extra=None):
+    def _ctx(usuario, paciente, form, extra=None):
 
         # Prioridade: paciente > usuario (mesma regra usada para escolher a
         # instância exibida). O papel exibido precisa ser derivado da MESMA
@@ -1102,8 +1071,6 @@ def meu_perfil_view(request):
             papel = "Paciente"
 
         ctx = {
-
-            "interno": interno,
 
             "usuario": usuario,
 
@@ -1131,15 +1098,11 @@ def meu_perfil_view(request):
 
 
 
-    interno = request.GET.get("interno") == "1"
-
-
-
     if not request.session.get("staff_logged_in") and not request.session.get("paciente_id"):
 
         return render(request, "core/meu_perfil.html", _ctx(
 
-            interno, None, None, MeuPerfilForm(),
+            None, None, MeuPerfilForm(),
 
             {"erro": "Sessão expirada. Faça login novamente."}
 
@@ -1169,7 +1132,7 @@ def meu_perfil_view(request):
 
             return render(request, "core/meu_perfil.html", _ctx(
 
-                interno, None, None, FormClass(),
+                None, None, FormClass(),
 
                 {"erro": "Usuário não vinculado à sessão. Faça login novamente."}
 
@@ -1189,13 +1152,13 @@ def meu_perfil_view(request):
 
                 return render(request, "core/meu_perfil.html", _ctx(
 
-                    interno, usuario, paciente, form, {"senha_sucesso": True}
+                    usuario, paciente, form, {"senha_sucesso": True}
 
                 ))
 
             return render(request, "core/meu_perfil.html", _ctx(
 
-                interno, usuario, paciente, form,
+                usuario, paciente, form,
 
                 {"senha_form": senha_form, "abrir_modal_senha": True}
 
@@ -1211,7 +1174,7 @@ def meu_perfil_view(request):
 
                 return render(request, "core/meu_perfil.html", _ctx(
 
-                    interno, usuario, paciente, form, {"sucesso": True}
+                    usuario, paciente, form, {"sucesso": True}
 
                 ))
 
@@ -1219,7 +1182,7 @@ def meu_perfil_view(request):
 
                 form.add_error(None, "Erro ao salvar: dado já em uso por outro cadastro.")
 
-    return render(request, "core/meu_perfil.html", _ctx(interno, usuario, paciente, form))
+    return render(request, "core/meu_perfil.html", _ctx(usuario, paciente, form))
 
 
 @staff_required
@@ -1227,32 +1190,8 @@ def dashboard_metrics_export(request):
     """Gera um CSV pra download com os mesmos filtros e dados do dashboard
     de monitoramento -- pensado pra alguem levar os numeros pra fora do
     sistema (planilha, relatorio)."""
-    import csv
-    from datetime import date, timedelta
 
-    start_date = request.GET.get("start_date")
-    end_date = request.GET.get("end_date")
-    shift = request.GET.get("shift", "").upper()
-    service_type = request.GET.get("service_type", "").upper()
-
-    qs = EncaixePaciente.objects.all()
-
-    if start_date:
-        qs = qs.filter(data_atendimento__gte=start_date)
-    if end_date:
-        qs = qs.filter(data_atendimento__lte=end_date)
-    if not start_date and not end_date:
-        qs = qs.filter(data_atendimento=date.today())
-
-    if shift == "MANHA":
-        qs = qs.filter(criado_em__hour__lt=12)
-    elif shift == "TARDE":
-        qs = qs.filter(criado_em__hour__gte=12, criado_em__hour__lt=18)
-    elif shift == "NOITE":
-        qs = qs.filter(criado_em__hour__gte=18)
-
-    if service_type and service_type != "TODOS":
-        qs = qs.filter(tipos_atendimento__tipo__iexact=service_type)
+    qs = _encaixes_filtrados_metricas(request)[0]
 
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = 'attachment; filename="dashboard_metrics.csv"'
@@ -1283,7 +1222,6 @@ def sincronizar_agendamentos_view(request):
     logica usada pelo comando de management, so que disparada por um
     clique em vez de agendada."""
 
-    from datetime import date
     from core.integrador import sincronizar_agendamentos
 
     data_str = request.POST.get("data", "")

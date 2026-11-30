@@ -8,9 +8,10 @@ com o retrato atual da fila. Quem consome esses eventos sao os consumers
 em apps/display/consumers/.
 """
 
-from datetime import datetime
+
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.utils import timezone
 
 from core.models import EncaixePaciente
 
@@ -44,7 +45,7 @@ def notificar_painel_chamada(encaixe, sala, guiche=""):
         nome=encaixe.nome_completo,
         sala=sala,
         guiche=guiche,
-        timestamp=datetime.now().isoformat(),
+        timestamp=timezone.now().isoformat(),
     )
 
 
@@ -102,7 +103,7 @@ def _notificar_painel(hoje):
         "fila_atualizada",
         fila=fila,
         recent_calls=recent_calls,
-        timestamp=datetime.now().isoformat(),
+        timestamp=timezone.now().isoformat(),
     )
 
 
@@ -141,7 +142,7 @@ def notificar_pacientes_em_espera(hoje=None):
         .values("cpf", "senha")
     )
 
-    timestamp = datetime.now().isoformat()
+    timestamp = timezone.now().isoformat()
     for pacientes_a_frente, paciente in enumerate(em_espera):
         if not paciente["cpf"]:
             continue

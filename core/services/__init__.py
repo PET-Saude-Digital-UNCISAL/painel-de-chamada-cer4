@@ -13,13 +13,13 @@ em cada import e so para deixar explicito pro ruff/pyflakes que a
 reexportacao e intencional.
 """
 
-# SystemClock nao e definido aqui -- e so um import de core.clock que tanto
+# SystemClock nao e definido aqui -- e so um import de apps.core_domain.clock que tanto
 # sistema.py quanto autenticacao.py usam internamente (SystemClock.now()).
 # No core/services.py antigo (arquivo unico) esse import de nivel de modulo
 # ja deixava SystemClock acessivel como core.services.SystemClock; precisamos
 # reexportar explicitamente aqui para manter esse mesmo comportamento, pois
 # core/test_clock_wrapper.py faz mock.patch("core.services.SystemClock").
-from core.clock import SystemClock as SystemClock
+from apps.core_domain.clock import SystemClock as SystemClock
 
 from core.services.sistema import (
     SCREEN_DEFINITIONS as SCREEN_DEFINITIONS,
@@ -27,7 +27,6 @@ from core.services.sistema import (
     STATUS_DISPLAY as STATUS_DISPLAY,
     ScreenDefinition as ScreenDefinition,
     _build_date_filter_modal_context as _build_date_filter_modal_context,
-    _only_digits as _only_digits,
     _parse_iso_date as _parse_iso_date,
     _resolve_auditoria_date_range as _resolve_auditoria_date_range,
     filtrar_auditoria as filtrar_auditoria,
@@ -63,11 +62,7 @@ from core.services.encaixe import (
 )
 
 from core.services.autenticacao import (
-    _DIAS_PT as _DIAS_PT,
-    _MESES_PT as _MESES_PT,
     _cabecalho_recepcao_context as _cabecalho_recepcao_context,
-    autenticar_paciente as autenticar_paciente,
-    formatar_data_pt as formatar_data_pt,
     get_cadastro_context as get_cadastro_context,
     get_login_context as get_login_context,
 )

@@ -12,8 +12,11 @@ from typing import Optional
 
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 
-from core.clock import SystemClock
+from apps.core_domain.business_rules import apenas_digitos
+from apps.core_domain.clock import SystemClock
+from core.formatacao import data_por_extenso
 from core.models import EncaixePaciente
 
 
@@ -1007,14 +1010,6 @@ def get_screen_context(screen_slug: str) -> Optional[dict]:
     }
 
 
-def _only_digits(value: str) -> str:
-
-    """Remove tudo que nao for digito -- usado pra normalizar CPF nos
-    filtros de busca da auditoria de percurso."""
-
-    return "".join(ch for ch in value if ch.isdigit())
-
-
 def _parse_iso_date(value: str) -> Optional[date]:
 
     """Converte uma data ISO (AAAA-MM-DD) vinda de querystring/filtro em
@@ -1118,33 +1113,7 @@ def _build_date_filter_modal_context(filtros_dict: dict, today: date) -> dict:
 
 
 
-    month_names = {
 
-        1: "Janeiro",
-
-        2: "Fevereiro",
-
-        3: "Março",
-
-        4: "Abril",
-
-        5: "Maio",
-
-        6: "Junho",
-
-        7: "Julho",
-
-        8: "Agosto",
-
-        9: "Setembro",
-
-        10: "Outubro",
-
-        11: "Novembro",
-
-        12: "Dezembro",
-
-    }
 
 
 
@@ -1160,7 +1129,7 @@ def _build_date_filter_modal_context(filtros_dict: dict, today: date) -> dict:
 
         "data_fim": (end_date or month_end).isoformat(),
 
-        "month_label": f"{month_names[month_reference.month]} {month_reference.year}",
+        "month_label": date_format(month_reference, "F Y"),
 
         "weekdays": ["D", "S", "T", "Q", "Q", "S", "S"],
 
@@ -1223,7 +1192,7 @@ def filtrar_auditoria(filtros_dict: dict) -> list[dict]:
 
     termo = (filtros_dict.get("q") or "").strip().lower()
 
-    termo_digitos = _only_digits(termo)
+    termo_digitos = apenas_digitos(termo)
 
     data_inicio, data_fim = _resolve_auditoria_date_range(filtros_dict)
 
@@ -1350,35 +1319,7 @@ def get_auditoria_percurso_context(filtros_dict: Optional[dict] = None) -> dict:
 
     now = SystemClock.now()
 
-    month_names = {
-
-        1: "janeiro",
-
-        2: "fevereiro",
-
-        3: "marco",
-
-        4: "abril",
-
-        5: "maio",
-
-        6: "junho",
-
-        7: "julho",
-
-        8: "agosto",
-
-        9: "setembro",
-
-        10: "outubro",
-
-        11: "novembro",
-
-        12: "dezembro",
-
-    }
-
-    current_date = f"{now.day:02d} de {month_names[now.month]} de {now.year}"
+    current_date = data_por_extenso(now.date())
 
     pacientes = filtrar_auditoria(filtros_dict)
 

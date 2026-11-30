@@ -1,5 +1,5 @@
-# Caminho de import historico: o codigo (views, services, testes) importa
-# os modelos como core.models.X. Os modelos de verdade vivem em
-# apps/core_domain/models/ -- este arquivo so os reexporta pra nao quebrar
-# quem ainda referencia o caminho antigo.
-from apps.core_domain.models import *
+# Modulo de modelos do app "core" (o app instalado em INSTALLED_APPS).
+# As classes sao definidas em apps/core_domain/models/ com
+# app_label = "core"; importa-las aqui e o que faz o Django registra-las
+# no app "core" quando carrega os apps. Importe sempre de core.models.
+from apps.core_domain.models import *  # noqa: F403

@@ -7,7 +7,7 @@ via REST. A separacao existe pra permitir testar `sincronizar_agendamentos`
 com um integrador falso, sem bater numa API de verdade.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Optional
 
@@ -63,7 +63,7 @@ class IntegradorHttp(IntegradorBase):
 
     def buscar_agendamentos_do_dia(self, data_alvo: Optional[date] = None) -> list[AgendamentoExterno]:
         import requests
-        data = data_alvo or date.today()
+        data = data_alvo or timezone.localdate()
         url = f"{self.BASE_URL}/api/agendamentos?data={data.isoformat()}"
         resp = requests.get(url, headers=self._headers(), timeout=self.TIMEOUT)
         resp.raise_for_status()
@@ -125,7 +125,7 @@ def sincronizar_agendamentos(data_alvo: Optional[date] = None, integrador: Optio
             return {"ok": False, "erro": "INTEGRADOR_BASE_URL não configurado em settings.py"}
         integrador = IntegradorHttp(base_url=base_url, token=token)
 
-    data = data_alvo or date.today()
+    data = data_alvo or timezone.localdate()
     agendamentos_externos = integrador.buscar_agendamentos_do_dia(data_alvo=data)
 
     criados = 0

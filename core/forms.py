@@ -1,8 +1,6 @@
-import re
-
 from django import forms
 
-from core.business_rules import cpf_e_valido
+from apps.core_domain.business_rules import apenas_digitos, cpf_e_valido
 from core.models import Paciente, TipoAtendimentoEncaixe, UsuarioSistema
 
 
@@ -17,7 +15,7 @@ class EncaixeForm(forms.Form):
     data_nascimento = forms.DateField(
         required=False,
         label="Data de Nascimento",
-        widget=forms.DateInput(attrs={"type": "date"}),
+        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
     )
     nome_mae = forms.CharField(max_length=150, required=False, label="Nome da Mãe")
     tipos_atendimento = forms.MultipleChoiceField(
@@ -51,7 +49,7 @@ class UsuarioSistemaForm(forms.ModelForm):
         fields = ("nome_completo", "email_institucional", "cpf", "nivel_acesso", "usuario_ativo")
 
     def clean_cpf(self):
-        digits = re.sub(r"\D", "", self.cleaned_data["cpf"])
+        digits = apenas_digitos(self.cleaned_data["cpf"])
         if len(digits) != 11:
             raise forms.ValidationError("Informe um CPF com 11 dígitos.")
         return digits
@@ -66,7 +64,9 @@ class PacientePerfilForm(forms.ModelForm):
         widgets = {
             "nome_completo": forms.TextInput(attrs={"class": "campo-input"}),
             "email": forms.EmailInput(attrs={"class": "campo-input"}),
-            "data_nascimento": forms.DateInput(attrs={"class": "campo-input", "type": "date"}),
+            "data_nascimento": forms.DateInput(
+                attrs={"class": "campo-input", "type": "date"}, format="%Y-%m-%d"
+            ),
         }
 
     def clean_email(self):
@@ -124,9 +124,7 @@ class IdentificacaoForm(forms.Form):
     )
 
     def clean_cpf(self):
-        import re
-        cpf = self.cleaned_data["cpf"]
-        return re.sub(r"\D", "", cpf)
+        return apenas_digitos(self.cleaned_data["cpf"])
 
 
 class MeuPerfilForm(forms.ModelForm):
@@ -135,13 +133,11 @@ class MeuPerfilForm(forms.ModelForm):
     class Meta:
         model = UsuarioSistema
         fields = ("nome_completo", "email_institucional")
-
-    def clean_email_institucional(self):
-        email = self.cleaned_data["email_institucional"]
-        qs = UsuarioSistema.objects.filter(email_institucional=email).exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise forms.ValidationError("Este e-mail já está em uso por outro usuário.")
-        return email
+        # A unicidade vem do proprio model (unique=True): o ModelForm ja
+        # valida, aqui so trocamos a mensagem padrao.
+        error_messages = {
+            "email_institucional": {"unique": "Este e-mail já está em uso por outro usuário."},
+        }
 
 
 class AlterarSenhaForm(forms.Form):
@@ -218,7 +214,7 @@ class LoginPacienteForm(forms.Form):
         cpf = self.cleaned_data["cpf"]
         if not cpf_e_valido(cpf):
             raise forms.ValidationError("CPF inválido.")
-        return re.sub(r"\D", "", cpf)
+        return apenas_digitos(cpf)
 
     def clean(self):
         # Um unico formulario de login serve tanto pro paciente quanto pro
@@ -294,7 +290,8 @@ class CadastroPacienteForm(forms.ModelForm):
                 }
             ),
             "data_nascimento": forms.DateInput(
-                attrs={"class": "campo-input", "type": "date", "autocomplete": "bday"}
+                attrs={"class": "campo-input", "type": "date", "autocomplete": "bday"},
+                format="%Y-%m-%d",
             ),
             "email": forms.EmailInput(
                 attrs={"class": "campo-input", "placeholder": "nome@exemplo.com", "autocomplete": "email"}
@@ -308,7 +305,7 @@ class CadastroPacienteForm(forms.ModelForm):
         return nome.title()
 
     def clean_cpf(self):
-        digits = re.sub(r"\D", "", self.cleaned_data["cpf"])
+        digits = apenas_digitos(self.cleaned_data["cpf"])
         if not cpf_e_valido(digits):
             raise forms.ValidationError("CPF inválido.")
         if Paciente.objects.filter(cpf=digits).exists():

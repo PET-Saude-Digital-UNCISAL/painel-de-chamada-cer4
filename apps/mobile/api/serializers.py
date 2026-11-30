@@ -1,4 +1,4 @@
-from django.contrib.auth.hashers import check_password
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core_domain.models import Paciente, EncaixePaciente, TipoAtendimentoEncaixe
@@ -139,13 +139,12 @@ class PesquisaSatisfacaoSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        from datetime import date
         from apps.core_domain.models import PesquisaSatisfacao
 
         cpf = attrs["cpf"]
         encaixe = EncaixePaciente.objects.filter(
             cpf=cpf,
-            data_atendimento=date.today(),
+            data_atendimento=timezone.localdate(),
             status=EncaixePaciente.Status.CONCLUIDO,
         ).order_by("-criado_em").first()
 

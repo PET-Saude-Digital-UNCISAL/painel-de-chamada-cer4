@@ -7,3 +7,5 @@ db.sqlite3
 server.log
 server_err.log
 .ruff_cache/
+media/
+*.log

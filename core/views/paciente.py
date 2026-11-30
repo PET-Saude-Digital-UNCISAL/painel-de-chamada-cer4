@@ -409,16 +409,6 @@ def fluxo_paciente_view(request):
     nao substitui aquelas, so oferece um jeito rapido de visualizar tudo
     junto durante o desenvolvimento."""
 
-    from datetime import date, datetime, timedelta
-
-
-
-    dias_pt = ["SEGUNDA-FEIRA", "TERÇA-FEIRA", "QUARTA-FEIRA", "QUINTA-FEIRA", "SEXTA-FEIRA", "SÁBADO", "DOMINGO"]
-
-    meses_pt = ["", "JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO", "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO"]
-
-
-
     step = request.GET.get("step", "identificacao")
 
     context = {
