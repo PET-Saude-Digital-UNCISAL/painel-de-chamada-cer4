@@ -1,46 +1,10 @@
 {% load static %}
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meu Perfil | CER III</title><link rel="stylesheet" href="{% static 'core/css/meu_perfil.css' %}">
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meu Perfil | CER III</title><link rel="stylesheet" href="{% static 'core/css/meu_perfil.css' %}"><link rel="stylesheet" href="{% static 'core/css/topbar.css' %}">
 <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js" defer></script>
-<style>
-header.topbar{height:66px;display:flex;align-items:center;justify-content:space-between;padding:0 28px;background:#fff;border-bottom:1px solid #edf0f4;font-family:"Segoe UI",Arial,sans-serif;box-sizing:border-box;}
-header.topbar .brand-group,header.topbar .topbar-actions{display:flex;align-items:center;}
-header.topbar .brand-group{gap:14px;}
-header.topbar .brand{color:#071d38;font-size:17px;font-weight:800;font-family:"Segoe UI",Arial,sans-serif;}
-header.topbar .brand span{font-weight:500;}
-header.topbar .icon-button{width:36px;height:36px;display:grid;place-items:center;border:1px solid #dce2e9;border-radius:6px;background:#fff;color:#071d38;cursor:pointer;}
-header.topbar .topbar-actions{gap:18px;}
-header.topbar .topbar-clock{text-align:right;}
-header.topbar .topbar-clock strong{display:block;font-size:16px;font-family:"Segoe UI",Arial,sans-serif;color:#071d38;}
-header.topbar .topbar-clock small{color:#667085;font-size:9px;font-family:"Segoe UI",Arial,sans-serif;}
-header.topbar .topbar-online{display:flex;align-items:center;gap:7px;padding:10px 13px;border:1px solid #bde4d7;border-radius:7px;background:#effaf6;color:#087d5a;font-size:11px;font-weight:700;}
-header.topbar .topbar-online::before{content:"";width:6px;height:6px;border-radius:50%;background:#0aaf7b;}
-header.topbar .topbar-user{display:flex;align-items:center;gap:10px;padding-left:17px;border-left:1px solid #e6eaf0;}
-header.topbar .topbar-avatar{width:31px;height:31px;display:grid;place-items:center;border-radius:6px;background:#071d38;color:#fff;font-size:11px;}
-header.topbar .topbar-user strong,header.topbar .topbar-user small{display:block;}
-header.topbar .topbar-user strong{font-size:11px;color:#171b22;}
-header.topbar .topbar-user small{margin-top:2px;color:#687180;font-size:9px;}
-</style>
 </head>
 <body{% if interno %} class="interno"{% endif %}><div class="page" id="profile-layout">
 {% if not interno %}<aside class="drawer" aria-label="Navegação principal"><div class="drawer-brand">CER III</div><a class="drawer-link" href="/telas/auditoria-percurso-seguranca/"><img src="{% static 'core/icons/auditoria-percurso.svg' %}" alt="">Atendimentos do Dia</a><a class="drawer-link" href="/"><img src="{% static 'core/icons/dasboard.svg' %}" alt="">Dashboard</a><a class="drawer-link" href="/configuracoes/"><img src="{% static 'core/icons/configuracoes.svg' %}" alt="">Configurações</a><a class="drawer-link active" href="{% url 'meu-perfil' %}" aria-current="page"><img src="{% static 'core/icons/meu-perfil.svg' %}" alt="">Meu Perfil</a></aside><button class="drawer-overlay" id="drawer-overlay" type="button" aria-label="Fechar menu"></button>{% endif %}
-<header class="topbar">
-    <div class="brand-group">
-        {% if not interno %}<button class="icon-button drawer-toggle" id="drawer-toggle" type="button" aria-label="Abrir menu" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>{% endif %}
-        <div class="brand">CER III <span>&#8212; Meu Perfil</span></div>
-    </div>
-    <div class="topbar-actions">
-        <div class="topbar-clock"><strong id="clock-time">--:--</strong><small id="clock-date">Carregando data...</small></div>
-        <div class="topbar-online">Sistema online</div>
-        <div class="topbar-user">
-            {% if usuario and usuario.foto_perfil %}
-                <img src="{{ usuario.foto_perfil.url }}" class="topbar-avatar" style="object-fit:cover;border-radius:6px;" alt="">
-            {% else %}
-                <span class="topbar-avatar">{{ iniciais_perfil }}</span>
-            {% endif %}
-            <div><strong>{{ nome_perfil }}</strong><small>{{ papel_perfil }}</small></div>
-        </div>
-    </div>
-</header>
+{% include "core/_topbar.html" with titulo="Meu Perfil" nome=nome_perfil papel=papel_perfil iniciais=iniciais_perfil foto=usuario.foto_perfil %}
 <main><div class="grid">
 {% if sucesso %}<div id="toast" class="show">Alterações salvas com sucesso.</div>{% endif %}
 {% if senha_sucesso %}<div id="toast" class="show">Senha alterada com sucesso.</div>{% endif %}

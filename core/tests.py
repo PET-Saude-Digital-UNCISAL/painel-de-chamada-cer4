@@ -428,6 +428,7 @@ class IsolatedScreenSetupTests(TestCase):
 				self.assertEqual(response["X-Frame-Options"], "SAMEORIGIN")
 
 	def test_configuracoes_route_and_development_card(self):
+		self._login_staff()  # auditoria so aparece para quem tem a permissao
 		response = self.client.get("/configuracoes/")
 		self.assertEqual(response.status_code, 200)
 		self.assertContains(response, "Controle de Níveis de Acesso")
@@ -899,3 +900,236 @@ class WebSocketEventosTests(TestCase):
 		self.assertIsNotNone(messages)
 		self.assertEqual(messages.get("type"), "paciente_chamado")
 
+
+
+class AtalhosLoginTesteTests(TestCase):
+	"""Atalhos de login da fase de testes (flag SHOW_TEST_LOGINS)."""
+
+	@override_settings(SHOW_TEST_LOGINS=False)
+	def test_atalhos_ocultos_por_padrao(self):
+		response = self.client.get(reverse("login"))
+		self.assertEqual(response.status_code, 200)
+		self.assertNotContains(response, "atalhos-teste")
+		self.assertNotContains(response, "123456")
+
+	@override_settings(SHOW_TEST_LOGINS=True)
+	def test_atalhos_exibidos_quando_flag_ligada(self):
+		from core.usuarios_teste import USUARIOS_TESTE
+
+		response = self.client.get(reverse("login"))
+		self.assertContains(response, "Acessos de teste")
+		for u in USUARIOS_TESTE:
+			self.assertContains(response, u["nome_completo"])
+
+	@override_settings(SHOW_TEST_LOGINS=True)
+	def test_credenciais_dos_atalhos_autenticam(self):
+		from django.core.management import call_command
+		from core.usuarios_teste import USUARIOS_TESTE
+
+		call_command("seed_usuarios", verbosity=0)
+		for u in USUARIOS_TESTE:
+			response = self.client.post(
+				reverse("login"), {"cpf": u["cpf"], "senha": u["senha"]}
+			)
+			self.assertRedirects(
+				response, reverse("sistema-interno"), fetch_redirect_response=False
+			)
+
+
+class LoginNativoDjangoTests(TestCase):
+	"""Login apoiado nos recursos nativos do Django (hashers, sessions,
+	password_validation) -- cobre a consolidacao feita em core.sessao,
+	apps.core_domain.senha e core.services.autenticacao."""
+
+	CPF_STAFF = "52998224725"
+	CPF_PACIENTE = "39053344705"
+	SENHA = "SenhaForte123!"
+
+	def setUp(self):
+		self.usuario = UsuarioSistema(
+			nome_completo="Staff Login",
+			email_institucional="staff.login@uncisal.com.br",
+			cpf=self.CPF_STAFF,
+			nivel_acesso=UsuarioSistema.NivelAcesso.RECEPCIONISTA,
+		)
+		self.usuario.set_senha(self.SENHA)
+		self.usuario.save()
+
+	def test_checar_senha_atualiza_hash_desatualizado(self):
+		from django.contrib.auth.hashers import PBKDF2PasswordHasher
+
+		antigo = PBKDF2PasswordHasher().encode(self.SENHA, "salt", iterations=1000)
+		UsuarioSistema.objects.filter(pk=self.usuario.pk).update(senha_hash=antigo)
+		self.usuario.refresh_from_db()
+
+		self.assertTrue(self.usuario.checar_senha(self.SENHA))
+		self.usuario.refresh_from_db()
+		self.assertNotEqual(self.usuario.senha_hash, antigo)
+		self.assertTrue(self.usuario.checar_senha(self.SENHA))
+
+	def test_senha_errada_nao_altera_o_hash(self):
+		hash_antes = self.usuario.senha_hash
+		self.assertFalse(self.usuario.checar_senha("outra-senha"))
+		self.usuario.refresh_from_db()
+		self.assertEqual(self.usuario.senha_hash, hash_antes)
+
+	def test_conta_sem_senha_definida_nao_autentica(self):
+		self.usuario.senha_hash = ""
+		self.usuario.save()
+		self.assertFalse(self.usuario.checar_senha(""))
+		self.assertFalse(self.usuario.checar_senha(self.SENHA))
+
+	def test_login_staff_grava_so_a_chave_do_usuario(self):
+		response = self.client.post(
+			reverse("login"), {"cpf": self.CPF_STAFF, "senha": self.SENHA}
+		)
+		self.assertRedirects(response, reverse("sistema-interno"), fetch_redirect_response=False)
+		self.assertEqual(self.client.session["staff_usuario_id"], self.usuario.pk)
+		self.assertNotIn("staff_logged_in", self.client.session)
+
+	def test_usuario_desativado_perde_o_acesso_com_sessao_aberta(self):
+		self.client.post(reverse("login"), {"cpf": self.CPF_STAFF, "senha": self.SENHA})
+		self.assertEqual(self.client.get(reverse("sistema-interno")).status_code, 200)
+
+		UsuarioSistema.objects.filter(pk=self.usuario.pk).update(usuario_ativo=False)
+		response = self.client.get(reverse("sistema-interno"))
+		self.assertRedirects(response, reverse("login"), fetch_redirect_response=False)
+
+	def test_logout_limpa_a_sessao(self):
+		self.client.post(reverse("login"), {"cpf": self.CPF_STAFF, "senha": self.SENHA})
+		self.client.get(reverse("logout"))
+		self.assertNotIn("staff_usuario_id", self.client.session)
+
+	def test_cpf_inexistente_e_senha_errada_dao_a_mesma_mensagem(self):
+		erradas = (
+			{"cpf": self.CPF_STAFF, "senha": "errada"},
+			{"cpf": self.CPF_PACIENTE, "senha": "errada"},
+		)
+		for dados in erradas:
+			response = self.client.post(reverse("login"), dados)
+			self.assertContains(response, "CPF ou senha inválidos.")
+
+	def test_politica_de_senha_do_django_vale_na_troca_de_senha(self):
+		from core.forms import AlterarSenhaForm
+
+		fraca = AlterarSenhaForm(
+			{"senha_atual": self.SENHA, "nova_senha": "12345678", "confirmar_nova_senha": "12345678"},
+			instancia=self.usuario,
+		)
+		self.assertFalse(fraca.is_valid())
+		mensagens = " ".join(fraca.errors["nova_senha"]).lower()
+		self.assertIn("senha", mensagens)  # mensagem em portugues, nao em ingles
+		self.assertNotIn("password", mensagens)
+
+		forte = AlterarSenhaForm(
+			{"senha_atual": self.SENHA, "nova_senha": "OutraSenhaBoa#42", "confirmar_nova_senha": "OutraSenhaBoa#42"},
+			instancia=self.usuario,
+		)
+		self.assertTrue(forte.is_valid(), forte.errors)
+
+	def test_api_login_aceita_cpf_formatado(self):
+		from apps.mobile.api.serializers import PacienteLoginSerializer
+
+		paciente = Paciente(nome_completo="Paciente Api", cpf=self.CPF_PACIENTE, email="api@a.com")
+		paciente.set_senha(self.SENHA)
+		paciente.save()
+
+		serializer = PacienteLoginSerializer(data={"cpf": "390.533.447-05", "senha": self.SENHA})
+		self.assertTrue(serializer.is_valid(), serializer.errors)
+		self.assertEqual(serializer.validated_data["paciente"].pk, paciente.pk)
+
+
+class HierarquiaAcessoTests(TestCase):
+	"""Hierarquia dos niveis: a recepcionista opera todos os modulos de
+	atendimento, mas nao exclui usuarios nem ve logs de auditoria; a
+	coordenacao ve auditoria mas tambem nao exclui; o super admin faz tudo."""
+
+	def _entrar_como(self, nivel, cpf):
+		usuario = UsuarioSistema.objects.create(
+			nome_completo=f"Teste {nivel}",
+			email_institucional=f"{nivel}@teste.com",
+			cpf=cpf,
+			nivel_acesso=nivel,
+		)
+		sessao = self.client.session
+		sessao["staff_usuario_id"] = usuario.pk
+		sessao.save()
+		return usuario
+
+	def _alvo_para_excluir(self):
+		return UsuarioSistema.objects.create(
+			nome_completo="Alvo",
+			email_institucional="alvo@teste.com",
+			cpf="00000000191",
+			nivel_acesso=UsuarioSistema.NivelAcesso.RECEPCIONISTA,
+		)
+
+	def test_recepcionista_acessa_todos_os_modulos_operacionais(self):
+		self._entrar_como(UsuarioSistema.NivelAcesso.RECEPCIONISTA, "11111111111")
+		rotas = (
+			"/telas/auditoria-percurso-seguranca/?interno=1",  # Atendimentos do Dia
+			"/dashboard-monitoramento/?interno=1",
+			"/gestao-qualidade/?interno=1",
+			"/meu-perfil/?interno=1",
+			"/api/dashboard/qualidade-metrics/",
+		)
+		for rota in rotas:
+			with self.subTest(rota=rota):
+				self.assertEqual(self.client.get(rota).status_code, 200)
+
+	def test_recepcionista_nao_acessa_configuracoes(self):
+		"""O modulo de Configuracoes inteiro (niveis de acesso, gestao de
+		usuarios e auditoria) e vedado a recepcionista, em leitura e escrita."""
+		self._entrar_como(UsuarioSistema.NivelAcesso.RECEPCIONISTA, "11111111111")
+		self.assertEqual(self.client.get("/configuracoes/?interno=1").status_code, 403)
+		self.assertEqual(self.client.get("/configuracoes/?modulo=usuarios").status_code, 403)
+		resposta = self.client.post("/configuracoes/", {"action": "create", "nome_completo": "X"})
+		self.assertEqual(resposta.status_code, 403)
+		self.assertFalse(UsuarioSistema.objects.filter(nome_completo="X").exists())
+
+	def test_menu_do_sistema_interno_esconde_configuracoes_da_recepcionista(self):
+		self._entrar_como(UsuarioSistema.NivelAcesso.RECEPCIONISTA, "11111111111")
+		html = self.client.get("/sistema-interno/").content.decode()
+		self.assertNotIn("tela=configuracoes", html)
+		html = self.client.get("/sistema-interno/?tela=configuracoes").content.decode()
+		self.assertNotIn("configuracoes/?interno=1", html)
+		self.client.logout()
+		self._entrar_como(UsuarioSistema.NivelAcesso.COORDENACAO, "22222222222")
+		self.assertIn("tela=configuracoes", self.client.get("/sistema-interno/").content.decode())
+
+	def test_coordenacao_e_super_admin_veem_a_auditoria(self):
+		for nivel, cpf in (
+			(UsuarioSistema.NivelAcesso.COORDENACAO, "22222222222"),
+			(UsuarioSistema.NivelAcesso.SUPER_ADMIN, "33333333333"),
+		):
+			with self.subTest(nivel=nivel):
+				self.client.logout()
+				self._entrar_como(nivel, cpf)
+				html = self.client.get("/configuracoes/?interno=1").content.decode()
+				self.assertIn('data-module="audit"', html)
+				self.assertIn("LOG BRUTO", html)
+
+	def test_so_super_admin_exclui_usuarios(self):
+		casos = (
+			(UsuarioSistema.NivelAcesso.RECEPCIONISTA, "11111111111", 403, True),  # sem "usuarios": Configuracoes vedada
+			(UsuarioSistema.NivelAcesso.COORDENACAO, "22222222222", 403, True),  # tem "usuarios", mas nao "deletar"
+			(UsuarioSistema.NivelAcesso.SUPER_ADMIN, "33333333333", 302, False),
+		)
+		for nivel, cpf, status, ainda_existe in casos:
+			with self.subTest(nivel=nivel):
+				UsuarioSistema.objects.all().delete()
+				self.client.logout()
+				self._entrar_como(nivel, cpf)
+				alvo = self._alvo_para_excluir()
+				response = self.client.post(
+					"/configuracoes/", {"action": "delete", "usuario_id": alvo.pk}
+				)
+				self.assertEqual(response.status_code, status)
+				self.assertEqual(UsuarioSistema.objects.filter(pk=alvo.pk).exists(), ainda_existe)
+
+	def test_botao_excluir_so_aparece_para_quem_pode(self):
+		self._entrar_como(UsuarioSistema.NivelAcesso.COORDENACAO, "22222222222")
+		self.assertNotIn('id="delete-user-button"', self.client.get("/configuracoes/?interno=1").content.decode())
+		self.client.logout()
+		self._entrar_como(UsuarioSistema.NivelAcesso.SUPER_ADMIN, "33333333333")
+		self.assertIn('id="delete-user-button"', self.client.get("/configuracoes/?interno=1").content.decode())

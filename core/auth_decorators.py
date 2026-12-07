@@ -1,7 +1,6 @@
 """Decorators de autenticacao/autorizacao para as views da area interna
-(sistema institucional). Nao usa o sistema de auth padrao do Django --
-o login de UsuarioSistema e proprio, guardado na sessao como
-`staff_usuario_id`.
+(sistema institucional). O login de UsuarioSistema e proprio (nao usa o
+`User` do Django); quem esta logado vem de `core.sessao`.
 """
 
 from functools import wraps
@@ -9,7 +8,7 @@ from functools import wraps
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 
-from core.models import UsuarioSistema
+from core.sessao import usuario_staff_da_sessao
 
 
 def _requisicao_ajax(request):
@@ -19,18 +18,26 @@ def _requisicao_ajax(request):
     return request.headers.get("x-requested-with") == "XMLHttpRequest" or request.content_type == "application/json"
 
 
+def _exigir_staff(request):
+    """Devolve `(usuario, None)` se ha colaborador ativo logado, ou
+    `(None, resposta)` com a resposta de "autenticacao necessaria"."""
+    usuario = usuario_staff_da_sessao(request)
+    if usuario:
+        return usuario, None
+    if _requisicao_ajax(request):
+        return None, JsonResponse({"ok": False, "erro": "Autenticação necessária."}, status=401)
+    return None, redirect("login")
+
+
 def staff_required(view_func):
     """Exige apenas que exista um UsuarioSistema ativo logado na sessao,
     sem checar permissao especifica nenhuma. Views que precisam de uma
     permissao pontual devem usar `permissao_requerida` em vez deste."""
     @wraps(view_func)
     def _wrapped(request, *args, **kwargs):
-        uid = request.session.get("staff_usuario_id")
-        usuario = UsuarioSistema.objects.filter(pk=uid, usuario_ativo=True).first() if uid else None
-        if not usuario:
-            if _requisicao_ajax(request):
-                return JsonResponse({"ok": False, "erro": "Autenticação necessária."}, status=401)
-            return redirect("login")
+        usuario, resposta = _exigir_staff(request)
+        if resposta:
+            return resposta
         request.staff_usuario = usuario
         return view_func(request, *args, **kwargs)
     return _wrapped
@@ -47,12 +54,9 @@ def permissao_requerida(permissao):
         def _wrapped(request, *args, **kwargs):
             from apps.core_domain.permissions import usuario_tem_permissao
 
-            uid = request.session.get("staff_usuario_id")
-            usuario = UsuarioSistema.objects.filter(pk=uid, usuario_ativo=True).first() if uid else None
-            if not usuario:
-                if _requisicao_ajax(request):
-                    return JsonResponse({"ok": False, "erro": "Autenticação necessária."}, status=401)
-                return redirect("login")
+            usuario, resposta = _exigir_staff(request)
+            if resposta:
+                return resposta
             if not usuario_tem_permissao(usuario, permissao):
                 if _requisicao_ajax(request):
                     return JsonResponse(

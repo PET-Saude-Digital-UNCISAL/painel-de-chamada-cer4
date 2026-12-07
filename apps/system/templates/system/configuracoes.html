@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Hierarquia de Acesso ao Sistema | CER III</title>
     <link rel="stylesheet" href="{% static 'core/css/configuracoes.css' %}">
+    <link rel="stylesheet" href="{% static 'core/css/topbar.css' %}">
     <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js" defer></script>
 </head>
 <body>
@@ -21,32 +22,15 @@
         <button class="drawer-overlay" id="drawer-overlay" type="button" aria-label="Fechar menu"></button>
         {% endif %}
 
-        <header class="topbar">
-            <div class="brand-group">
-                {% if not interno %}<button class="icon-button drawer-toggle" id="drawer-toggle" type="button" aria-label="Abrir menu" aria-expanded="false"><i data-lucide="menu"></i></button>{% endif %}
-                <div class="brand">CER III <span>— Configurações</span></div>
-            </div>
-            <div class="topbar-actions">
-                <div class="clock"><strong id="clock-time">--:--</strong><small id="clock-date">Carregando data...</small></div>
-                <div class="online">Sistema online</div>
-                {% if usuario_logado %}
-                <div class="user">
-                    {% if usuario_logado.foto_perfil %}
-                        <img src="{{ usuario_logado.foto_perfil.url }}" class="avatar avatar-img" alt="">
-                    {% else %}
-                        <span class="avatar">{{ usuario_logado.iniciais }}</span>
-                    {% endif %}
-                    <div><strong>{{ usuario_logado.nome_completo }}</strong><small>{{ usuario_logado.get_nivel_acesso_display }}</small></div>
-                </div>
-                {% endif %}
-            </div>
-        </header>
+        {% include "core/_topbar.html" with titulo="Configurações" nome=usuario_logado.nome_completo papel=usuario_logado.get_nivel_acesso_display iniciais=usuario_logado.iniciais foto=usuario_logado.foto_perfil %}
 
         <div class="workspace">
             <nav class="settings-nav" aria-label="Seções de configurações">
                 <button class="settings-tab active" type="button" data-module="access"><i data-lucide="circle-user-round"></i>Controle de Níveis de Acesso</button>
                 <button class="settings-tab" type="button" data-module="users"><i data-lucide="chart-no-axes-column"></i>Gestão de Usuários</button>
+                {% if pode_ver_auditoria %}
                 <button class="settings-tab" type="button" data-module="audit"><i data-lucide="shield-half"></i>Auditoria e Segurança<span class="tab-soon-tag">Em breve</span></button>
+                {% endif %}
             </nav>
 
             <main class="content module-view active" id="module-access">
@@ -97,6 +81,7 @@
                 </div>
             </main>
 
+            {% if pode_ver_auditoria %}
             <main class="content audit-content module-view" id="module-audit" hidden>
                 <div class="audit-breadcrumb"><span>Configurações</span><i data-lucide="chevron-right"></i><strong>Segurança</strong></div>
                 <div class="audit-heading">
@@ -132,6 +117,7 @@
                     <div class="integrity-status"><small>ÚLTIMA INTEGRIDADE VERIFICADA</small><strong>Hoje, às 14:00 (Tempo Real)</strong></div>
                 </section>
             </main>
+            {% endif %}
 
             <main class="content users-content module-view" id="module-users" hidden>
                 <div class="users-heading">
@@ -172,6 +158,7 @@
             </main>
         </div>
     </div>
+    {% if pode_ver_auditoria %}
     <div class="activity-modal" id="activity-modal" role="dialog" aria-modal="true" aria-labelledby="activity-modal-title" hidden>
         <button class="activity-modal-backdrop" type="button" data-close-activity-modal aria-label="Fechar detalhes"></button>
         <div class="activity-modal-panel">
@@ -193,6 +180,7 @@
             <footer class="activity-modal-footer"><button type="button" data-close-activity-modal>Fechar</button></footer>
         </div>
     </div>
+    {% endif %}
     <div class="edit-user-modal" id="edit-user-modal" role="dialog" aria-modal="true" aria-labelledby="edit-user-modal-title" hidden>
         <button class="edit-modal-backdrop" type="button" data-close-edit-modal aria-label="Fechar modal"></button>
         <div class="edit-modal-panel">
@@ -209,7 +197,7 @@
                     </div>
                     <div class="edit-active-field"><i data-lucide="shield-check"></i><span><strong>Usuário Ativo</strong><small>Permitir acesso ao sistema</small></span><label class="switch"><input id="edit-user-active" name="usuario_ativo" type="checkbox" value="true"><span></span></label></div>
                 </div>
-                <div class="edit-modal-footer"><button class="delete-user-button" id="delete-user-button" type="button">Excluir usuário</button><div><button class="edit-cancel-button" type="button" data-close-edit-modal>Cancelar</button><button class="edit-save-button" type="submit">Salvar Alterações</button></div></div>
+                <div class="edit-modal-footer">{% if pode_deletar %}<button class="delete-user-button" id="delete-user-button" type="button">Excluir usuário</button>{% endif %}<div><button class="edit-cancel-button" type="button" data-close-edit-modal>Cancelar</button><button class="edit-save-button" type="submit">Salvar Alterações</button></div></div>
             </form>
         </div>
     </div>
@@ -419,7 +407,8 @@
             document.querySelectorAll(".edit-user-button").forEach((button) => button.addEventListener("click", () => setEditModal(true, button)));
             document.querySelectorAll("[data-close-edit-modal]").forEach((button) => button.addEventListener("click", () => setEditModal(false)));
             document.querySelectorAll(".toggle-user-form input[type='checkbox']").forEach((input) => input.addEventListener("change", () => input.form.submit()));
-            document.getElementById("delete-user-button").addEventListener("click", () => {
+            const deleteUserButton = document.getElementById("delete-user-button");
+            if (deleteUserButton) deleteUserButton.addEventListener("click", () => {
                 if (!window.confirm(`Excluir permanentemente ${editFields.name.value}?`)) return;
                 editAction.value = "delete";
                 editForm.submit();
@@ -446,6 +435,7 @@
             let lastActivityButton = null;
             function setActivityModal(open, trigger = null) {
                 if (trigger) lastActivityButton = trigger;
+                if (!activityModal) return;
                 activityModal.hidden = !open;
                 document.body.classList.toggle("modal-open", open);
                 if (!open && lastActivityButton) lastActivityButton.focus();
@@ -465,7 +455,7 @@
             overlay.addEventListener("click", () => setDrawer(false));
             document.addEventListener("keydown", (event) => {
                 if (event.key !== "Escape") return;
-                if (!activityModal.hidden) setActivityModal(false);
+                if (activityModal && !activityModal.hidden) setActivityModal(false);
                 else if (!editModal.hidden) setEditModal(false);
                 else if (!userModal.hidden) setUserModal(false);
                 else setDrawer(false);

@@ -7,37 +7,9 @@ unico)."""
 from django.core.management.base import BaseCommand
 
 from core.models import UsuarioSistema
+from core.usuarios_teste import USUARIOS_TESTE
 
 
-USUARIOS = [
-    {
-        "nome_completo": "Recepcionista Teste",
-        "email_institucional": "recepcionista.teste@sistema.com",
-        "cpf": "11122233396",
-        "nivel_acesso": UsuarioSistema.NivelAcesso.RECEPCIONISTA,
-        "cargo": "Recepcionista",
-        "departamento": "Atendimento",
-        "senha": "123456",
-    },
-    {
-        "nome_completo": "Gerente Teste",
-        "email_institucional": "gerente.teste@sistema.com",
-        "cpf": "55566677720",
-        "nivel_acesso": UsuarioSistema.NivelAcesso.COORDENACAO,
-        "cargo": "Gerente",
-        "departamento": "Gestão",
-        "senha": "123456",
-    },
-    {
-        "nome_completo": "Admin Teste",
-        "email_institucional": "admin.teste@sistema.com",
-        "cpf": "99988877714",
-        "nivel_acesso": UsuarioSistema.NivelAcesso.SUPER_ADMIN,
-        "cargo": "Super Administrador",
-        "departamento": "Tecnologia",
-        "senha": "123456",
-    },
-]
 
 
 class Command(BaseCommand):
@@ -47,7 +19,7 @@ class Command(BaseCommand):
         criados = 0
         ignorados = 0
 
-        for data in USUARIOS:
+        for data in USUARIOS_TESTE:
             usuario, criado = UsuarioSistema.objects.get_or_create(
                 cpf=data["cpf"],
                 defaults={

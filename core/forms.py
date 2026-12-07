@@ -2,8 +2,10 @@ import re
 
 from django import forms
 
+from apps.core_domain.senha import validar_senha_nova
 from core.business_rules import cpf_e_valido
 from core.models import Paciente, TipoAtendimentoEncaixe, UsuarioSistema
+from core.services.autenticacao import autenticar_credenciais
 
 
 class EncaixeForm(forms.Form):
@@ -54,6 +56,8 @@ class UsuarioSistemaForm(forms.ModelForm):
         digits = re.sub(r"\D", "", self.cleaned_data["cpf"])
         if len(digits) != 11:
             raise forms.ValidationError("Informe um CPF com 11 dígitos.")
+        if not cpf_e_valido(digits):
+            raise forms.ValidationError("CPF inválido.")
         return digits
 
 
@@ -153,7 +157,6 @@ class AlterarSenhaForm(forms.Form):
     )
     nova_senha = forms.CharField(
         label="Nova senha",
-        min_length=8,
         widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
     )
     confirmar_nova_senha = forms.CharField(
@@ -170,6 +173,11 @@ class AlterarSenhaForm(forms.Form):
         if not self.instancia or not self.instancia.checar_senha(senha_atual):
             raise forms.ValidationError("A senha atual informada está incorreta.")
         return senha_atual
+
+    def clean_nova_senha(self):
+        nova_senha = self.cleaned_data["nova_senha"]
+        validar_senha_nova(nova_senha)
+        return nova_senha
 
     def clean(self):
         cleaned = super().clean()
@@ -222,25 +230,21 @@ class LoginPacienteForm(forms.Form):
 
     def clean(self):
         # Um unico formulario de login serve tanto pro paciente quanto pro
-        # colaborador: tenta autenticar como UsuarioSistema primeiro e,
-        # nao dando certo, tenta como Paciente. Guarda em cleaned_data qual
+        # colaborador. A regra de autenticacao mora em
+        # core.services.autenticacao; aqui so guardamos em cleaned_data qual
         # dos dois autenticou pra view decidir pra onde redirecionar.
         cleaned = super().clean()
         cpf = cleaned.get("cpf")
         senha = cleaned.get("senha")
 
         if cpf and senha:
-            usuario = UsuarioSistema.objects.filter(cpf=cpf, usuario_ativo=True).first()
-            if usuario and usuario.checar_senha(senha):
+            usuario, paciente = autenticar_credenciais(cpf, senha)
+            if usuario:
                 cleaned["usuario_autenticado"] = usuario
-                return cleaned
-
-            paciente = Paciente.objects.filter(cpf=cpf, paciente_ativo=True).first()
-            if paciente and paciente.checar_senha(senha):
+            elif paciente:
                 cleaned["paciente_autenticado"] = paciente
-                return cleaned
-
-            raise forms.ValidationError("CPF ou senha inválidos.")
+            else:
+                raise forms.ValidationError("CPF ou senha inválidos.")
         return cleaned
 
 
@@ -249,7 +253,6 @@ class CadastroPacienteForm(forms.ModelForm):
 
     senha = forms.CharField(
         label="Senha",
-        min_length=8,
         widget=forms.PasswordInput(
             attrs={
                 "class": "campo-input",
@@ -300,6 +303,11 @@ class CadastroPacienteForm(forms.ModelForm):
                 attrs={"class": "campo-input", "placeholder": "nome@exemplo.com", "autocomplete": "email"}
             ),
         }
+
+    def clean_senha(self):
+        senha = self.cleaned_data["senha"]
+        validar_senha_nova(senha)
+        return senha
 
     def clean_nome_completo(self):
         nome = self.cleaned_data["nome_completo"].strip()

@@ -70,25 +70,30 @@
                 <a href="{% url 'cadastro' %}" class="botao-secundario">Criar Nova Conta</a>
             </form>
 
+            {% if usuarios_teste %}
+            <div class="atalhos-teste">
+                <div class="divisor"><span>Acessos de teste</span></div>
+                <ul class="atalhos-teste-lista">
+                    {% for u in usuarios_teste %}
+                    <li>
+                        <button type="button" class="atalho-teste" title="{{ u.nivel }}" data-cpf="{{ u.cpf }}" data-senha="{{ u.senha }}">
+                            <span class="atalho-teste-nome">{{ u.nome }}</span>
+                            <span class="atalho-teste-cred">{{ u.cpf }} &middot; {{ u.senha }}</span>
+                        </button>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
+
             <p class="rodape-seguranca">
                 <i data-lucide="shield-check" style="width:12px;height:12px;vertical-align:-2px;"></i>
                 Seus dados estão protegidos conforme a LGPD. Nunca compartilhe sua senha com terceiros.
             </p>
         </section>
+
     </main>
 
-    <footer class="rodape-aviso">
-        <span class="rodape-etiqueta">AVISO</span>
-        <div class="rodape-ticker">
-            <p class="rodape-ticker-texto">
-                FIQUE ATENTO AO SINAL SONORO DA CHAMADA&nbsp;&nbsp;•&nbsp;&nbsp;
-                RESPEITE A ORDEM DAS FILAS&nbsp;&nbsp;•&nbsp;&nbsp;
-                EM CASO DE DÚVIDA, PROCURE A RECEPÇÃO&nbsp;&nbsp;•&nbsp;&nbsp;
-                FIQUE ATENTO AO SINAL SONORO DA CHAMADA&nbsp;&nbsp;•&nbsp;&nbsp;
-                RESPEITE A ORDEM DAS FILAS&nbsp;&nbsp;•&nbsp;&nbsp;
-            </p>
-        </div>
-    </footer>
 
 </div>
 
@@ -112,6 +117,18 @@
                 campoCpf.value = v;
             });
         }
+
+        document.querySelectorAll(".atalho-teste").forEach((botao) => {
+            botao.addEventListener("click", () => {
+                const cpf = document.getElementById("id_cpf");
+                const senha = document.getElementById("id_senha");
+                if (!cpf || !senha) return;
+                cpf.value = botao.dataset.cpf;
+                senha.value = botao.dataset.senha;
+                cpf.dispatchEvent(new Event("input", { bubbles: true }));
+                senha.focus();
+            });
+        });
 
         const botaoMostrarSenha = document.getElementById("botao-mostrar-senha");
         const campoSenha = document.getElementById("id_senha");

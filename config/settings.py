@@ -20,6 +20,18 @@ SECRET_KEY = os.getenv('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
 
+# Fase de testes: exibe atalhos de login (usuario/senha) na tela de login.
+# Desligado por padrao; NUNCA ligar em ambiente com dados reais.
+SHOW_TEST_LOGINS = os.getenv('SHOW_TEST_LOGINS', 'False') == 'True'
+
+# Sessao e CSRF so trafegam por HTTPS fora do modo DEBUG (recomendacao do
+# `manage.py check --deploy`). No Render o TLS termina no proxy, que informa o
+# protocolo original pelo header X-Forwarded-Proto.
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 allowed_hosts_env = os.getenv('ALLOWED_HOSTS', os.getenv('ALLOWED_HOST', '127.0.0.1,localhost'))
 ALLOWED_HOSTS = [host.strip() for host in allowed_hosts_env.split(',') if host.strip()]
 

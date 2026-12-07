@@ -1,0 +1,23 @@
+{% comment %}
+Cabecalho unico do sistema interno. Estilo em core/css/topbar.css.
+Parametros: titulo (obrigatorio), nome, papel, iniciais, foto (FieldFile; todos
+opcionais - sem nome nao mostra o bloco do usuario), interno (oculta o botao
+de menu), toggle_id (id do botao de menu).
+O relogio (#clock-time / #clock-date) e preenchido pelo JS de cada tela.
+{% endcomment %}
+<header class="topbar">
+    <div class="brand-group">
+        {% if not interno %}<button class="icon-button" id="{{ toggle_id|default:'drawer-toggle' }}" type="button" aria-label="Abrir menu" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>{% endif %}
+        <div class="brand">CER III <span>&#8212; {{ titulo }}</span></div>
+    </div>
+    <div class="topbar-actions">
+        <div class="topbar-clock"><strong id="clock-time">--:--</strong><small id="clock-date">Carregando data...</small></div>
+        <div class="topbar-online">Sistema online</div>
+        {% if nome %}
+        <div class="topbar-user">
+            {% if foto %}<img src="{{ foto.url }}" class="topbar-avatar" alt="">{% else %}<span class="topbar-avatar">{{ iniciais }}</span>{% endif %}
+            <div><strong>{{ nome }}</strong><small>{{ papel }}</small></div>
+        </div>
+        {% endif %}
+    </div>
+</header>

@@ -67,6 +67,8 @@ from core.services.autenticacao import (
     _MESES_PT as _MESES_PT,
     _cabecalho_recepcao_context as _cabecalho_recepcao_context,
     autenticar_paciente as autenticar_paciente,
+    autenticar_credenciais as autenticar_credenciais,
+    autenticar_usuario_sistema as autenticar_usuario_sistema,
     formatar_data_pt as formatar_data_pt,
     get_cadastro_context as get_cadastro_context,
     get_login_context as get_login_context,

@@ -18,8 +18,9 @@ from django.views.decorators.http import require_POST
 from core.dev_builders import build_fake_screen_list, build_mocked_screen_payload
 from core.forms import AlterarSenhaForm, MeuPerfilForm, PacientePerfilForm, UsuarioSistemaForm
 from core.importer import process_appointment_file
-from core.models import Agendamento, EncaixePaciente, NivelAcessoPermissao, Paciente, UsuarioSistema
+from core.models import Agendamento, EncaixePaciente, NivelAcessoPermissao, UsuarioSistema
 from core.auth_decorators import permissao_requerida, staff_required
+from core.sessao import SESSAO_STAFF, paciente_da_sessao, usuario_staff_da_sessao
 from core.services import (
     get_auditoria_percurso_context,
     get_dashboard_monitoramento_context,
@@ -34,9 +35,7 @@ def _usuario_logado(request):
     logado) -- usado pelas telas do sistema interno pra exibir nome/cargo
     no cabecalho sem precisar repetir essa consulta em cada view."""
 
-    uid = request.session.get("staff_usuario_id")
-
-    return UsuarioSistema.objects.filter(pk=uid).first() if uid else None
+    return usuario_staff_da_sessao(request)
 
 
 @xframe_options_sameorigin
@@ -203,7 +202,6 @@ def dashboard_metrics_api(request):
     e devolve totais, percentuais e a serie historica dos ultimos dias."""
     from datetime import date, timedelta
     from django.db.models import Count, Avg, Q, F, DurationField, ExpressionWrapper, Value
-    from django.db.models.functions import ExtractEpoch
     start_date = request.GET.get("start_date")
     end_date = request.GET.get("end_date")
     shift = request.GET.get("shift", "").upper()
@@ -449,11 +447,13 @@ def configuracoes_view(request):
 
     from apps.core_domain.permissions import usuario_tem_permissao
 
-    usuario_id = request.session.get("staff_usuario_id")
-
-    usuario_logado = UsuarioSistema.objects.filter(pk=usuario_id).first() if usuario_id else None
+    usuario_logado = usuario_staff_da_sessao(request)
 
     is_admin = bool(usuario_logado and usuario_tem_permissao(usuario_logado, "usuarios"))
+
+    pode_deletar = bool(usuario_logado and usuario_tem_permissao(usuario_logado, "deletar"))
+
+    pode_ver_auditoria = bool(usuario_logado and usuario_tem_permissao(usuario_logado, "auditoria"))
 
     tabela_vazia = not UsuarioSistema.objects.exists()
 
@@ -462,6 +462,12 @@ def configuracoes_view(request):
     if not usuario_logado and not tabela_vazia:
 
         return redirect("login")
+
+    # O modulo de Configuracoes inteiro (niveis de acesso e gestao de usuarios)
+    # exige a permissao "usuarios": recepcionista nao entra, nem para leitura.
+    if usuario_logado and not is_admin:
+
+        return render(request, "core/acesso_negado.html", {"usuario": usuario_logado}, status=403)
 
 
 
@@ -519,6 +525,12 @@ def configuracoes_view(request):
 
             elif action == "delete":
 
+                # Excluir e exclusivo de quem tem a permissao "deletar" (Super Admin
+                # por padrao); "usuarios" so cobre criar/editar/ativar.
+                if not pode_deletar:
+
+                    return render(request, "core/acesso_negado.html", {"usuario": usuario_logado}, status=403)
+
                 edit_user.delete()
 
                 return _configuracoes_redirect(request, "excluido")
@@ -556,6 +568,10 @@ def configuracoes_view(request):
         "page_obj": page_obj,
 
         "is_admin": is_admin,
+
+        "pode_deletar": pode_deletar,
+
+        "pode_ver_auditoria": pode_ver_auditoria,
 
         "pode_criar": is_admin or tabela_vazia,
 
@@ -662,7 +678,7 @@ def home_view(request):
 
     """Entrada do painel isolado, limitada aos dois fluxos do produto."""
 
-    request.session.pop("staff_logged_in", None)
+    request.session.pop(SESSAO_STAFF, None)
 
     return render(request, "display/home.html", {"title": "Painel de desenvolvimento"})
 
@@ -671,9 +687,15 @@ def sistema_interno_figma_view(request):
 
     """Shell do sistema interno com o Drawer aprovado no Figma."""
 
-    if not request.session.get("staff_logged_in"):
+    from apps.core_domain.permissions import usuario_tem_permissao
+
+    usuario = usuario_staff_da_sessao(request)
+
+    if not usuario:
 
         return redirect("login")
+
+    pode_configuracoes = usuario_tem_permissao(usuario, "usuarios")
 
     screens = {
 
@@ -695,19 +717,23 @@ def sistema_interno_figma_view(request):
 
     }
 
-    active_key = request.GET.get("tela", "auditoria")
+    chaves_menu = [
 
-    if active_key not in screens:
-
-        active_key = "auditoria"
-
-    navigation_items = [
-
-        {"key": key, **screens[key]}
+        key
 
         for key in ("auditoria", "monitoramento", "qualidade", "configuracoes", "perfil")
 
+        if key != "configuracoes" or pode_configuracoes
+
     ]
+
+    active_key = request.GET.get("tela", "auditoria")
+
+    if active_key not in screens or (active_key in ("configuracoes",) and not pode_configuracoes):
+
+        active_key = "auditoria"
+
+    navigation_items = [{"key": key, **screens[key]} for key in chaves_menu]
 
     return render(request, "system/sistema_interno.html", {
 
@@ -735,11 +761,15 @@ def screen_view(request, screen_slug):
 
 @xframe_options_sameorigin
 
-@permissao_requerida("auditoria")
+@permissao_requerida("checkin")
 
 def auditoria_percurso_seguranca_view(request):
 
-    """Thin view for the audit screen, keeping business data in services."""
+    """Tela "Atendimentos do Dia": o modo de atendimento da recepcao (lista/kanban,
+    chamar, iniciar, concluir, encaixe, importar/sincronizar agendamentos).
+
+    Exige a permissao `checkin` (Modulo de Atendimento). NAO e a tela de
+    auditoria de logs -- esta fica em Configuracoes e usa `auditoria`."""
 
     from datetime import date
 
@@ -1135,7 +1165,11 @@ def meu_perfil_view(request):
 
 
 
-    if not request.session.get("staff_logged_in") and not request.session.get("paciente_id"):
+    paciente = paciente_da_sessao(request)
+
+    usuario = usuario_staff_da_sessao(request)
+
+    if not paciente and not usuario:
 
         return render(request, "core/meu_perfil.html", _ctx(
 
@@ -1144,16 +1178,6 @@ def meu_perfil_view(request):
             {"erro": "Sessão expirada. Faça login novamente."}
 
         ))
-
-
-
-    paciente_id = request.session.get("paciente_id")
-
-    usuario_id = request.session.get("staff_usuario_id")
-
-    paciente = Paciente.objects.filter(pk=paciente_id, paciente_ativo=True).first() if paciente_id else None
-
-    usuario = UsuarioSistema.objects.filter(pk=usuario_id).first() if usuario_id else None
 
 
 
