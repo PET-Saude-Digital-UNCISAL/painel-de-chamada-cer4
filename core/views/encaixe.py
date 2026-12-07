@@ -106,7 +106,7 @@ def concluir_atendimento_view(request, encaixe_id):
 
     if encaixe.status != EncaixePaciente.Status.ATENDIMENTO:
 
-        return JsonResponse({"ok": False, "erro": "Atendimento nÃ£o estÃ¡ em andamento."}, status=400)
+        return JsonResponse({"ok": False, "erro": "Atendimento não está em andamento."}, status=400)
     encaixe.status = EncaixePaciente.Status.CONCLUIDO
     encaixe.concluido_em = timezone.now()
 

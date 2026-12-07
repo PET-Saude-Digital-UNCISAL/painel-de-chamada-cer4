@@ -46,7 +46,7 @@ class IsolatedScreenSetupTests(TestCase):
 	def test_debug_hidden_route_enabled(self):
 		response = self.client.get("/__dev__/mocks/")
 		self.assertEqual(response.status_code, 200)
-		self.assertContains(response, "Preview de mocks")
+		self.assertContains(response, "Painel de Desenvolvimento Isolado")
 
 	@override_settings(DEBUG=False)
 	def test_debug_hidden_route_disabled(self):
@@ -115,17 +115,19 @@ class IsolatedScreenSetupTests(TestCase):
 		self.assertEqual(len(context["kanban_columns"]), 4)
 		self.assertTrue(all(len(column["patients"]) == 3 for column in context["kanban_columns"]))
 
-	def test_dashboard_monitoramento_route_renders_context_data(self):
+	def test_dashboard_monitoramento_route_renders_real_data(self):
 		self._login_staff()
+		for n, status in enumerate((EncaixePaciente.Status.CONCLUIDO, EncaixePaciente.Status.AGUARDANDO), 1):
+			EncaixePaciente.objects.create(
+				nome_completo=f"Paciente {n}", cpf=f"0000000000{n}", senha=f"A{n}", posicao_fila=n, status=status
+			)
 		response = self.client.get("/dashboard-monitoramento/")
 		self.assertEqual(response.status_code, 200)
 		self.assertContains(response, "Monitoramento do Fluxo")
-		self.assertContains(response, "Roberto Almeida")
-		self.assertContains(response, "Mãe: Helena Almeida")
-		self.assertContains(response, "Lucas Gabriel Rocha")
-		self.assertContains(response, 'id="encaixes-toggle"')
-		self.assertContains(response, 'aria-expanded="false"')
-		self.assertContains(response, "Concluído às 08:55")
+		kpis = {k["title"]: k["value"] for k in response.context["kpis"]}
+		self.assertEqual(kpis["Check-ins recebidos"], "2")
+		self.assertEqual(kpis["Atendimentos Concluídos"], "1")
+		self.assertEqual(len(response.context["chart"]["bars"]), 7)
 
 	def test_painel_chamada_context_has_expected_mock_data(self):
 		context = get_painel_chamada_context()
@@ -135,10 +137,17 @@ class IsolatedScreenSetupTests(TestCase):
 		self.assertTrue(context["qr_code_url"].startswith("data:image/png;base64,"))
 		self.assertTrue(context["chamada_audio_url"].startswith("data:audio/mpeg;base64,"))
 
-	def test_painel_chamada_route_renders_context_data(self):
+	def test_painel_chamada_route_renders_real_data(self):
+		from django.utils import timezone
+
+		EncaixePaciente.objects.create(
+			nome_completo="Felipe da Silva", cpf="00000000001", senha="A011", posicao_fila=1,
+			status=EncaixePaciente.Status.CHAMADO, sala="Sala 4", chamado_em=timezone.now(),
+		)
 		response = self.client.get("/painel-chamada/")
 		self.assertEqual(response.status_code, 200)
 		self.assertTemplateUsed(response, "display/painel_chamada.html")
+		self.assertEqual(response.context["current_call"]["ticket"], "A011")
 		self.assertContains(response, "FELIPE DA SILVA")
 		self.assertContains(response, "ÚLTIMOS CHAMADOS")
 		self.assertContains(response, "data:audio/mpeg;base64,")
@@ -163,7 +172,6 @@ class IsolatedScreenSetupTests(TestCase):
 		self.assertContains(response, "data:font/ttf;base64,")
 		self.assertNotContains(response, "fonts.googleapis.com")
 		self.assertNotContains(response, "styles.css")
-		self.assertContains(response, "Simular chamada")
 		self.assertContains(response, "642.857ms")
 		self.assertContains(response, "9000")
 		self.assertNotContains(response, "Entendi, estou a caminho")
@@ -237,9 +245,8 @@ class IsolatedScreenSetupTests(TestCase):
 		response = self.client.get(reverse("identificacao-paciente"))
 
 		self.assertEqual(response.status_code, 200)
-		self.assertContains(response, 'href="/checkin-concluido/"')
 		self.assertContains(response, 'data-blocking-url="/bloqueio-direcionamento/"')
-		self.assertContains(response, 'cpfDigits === "00000000000"')
+		self.assertContains(response, 'href="/checkin-assistido/"')
 		self.assertContains(response, 'screen.classList.add("is-validating")')
 		self.assertContains(response, "Preciso de ajuda")
 
@@ -394,18 +401,22 @@ class IsolatedScreenSetupTests(TestCase):
 			],
 		)
 
-	def test_development_panel_has_only_the_two_product_flows(self):
+	def test_development_panel_has_only_the_product_flows(self):
 		response = self.client.get("/")
-		self.assertContains(response, 'href="/agendamento-nao-encontrado/"')
-		self.assertContains(response, 'href="/sistema-interno/"')
+		self.assertContains(response, f'href="{reverse("fluxo-paciente")}"')
+		self.assertContains(response, f'href="{reverse("painel-chamada")}"')
+		self.assertContains(response, f'href="{reverse("login")}"')
 		self.assertNotContains(response, 'href="/dashboard-monitoramento/"')
 
-	def test_sistema_interno_uses_one_shell_and_fallback(self):
+	def test_sistema_interno_exige_login_e_usa_um_unico_shell(self):
+		self.assertRedirects(self.client.get("/sistema-interno/"), "/login/", fetch_redirect_response=False)
+		self._login_staff()
 		ready_response = self.client.get("/sistema-interno/?tela=configuracoes")
 		self.assertEqual(ready_response.status_code, 200)
 		self.assertContains(ready_response, 'src="/configuracoes/?interno=1"')
 
 	def test_drawer_connects_existing_internal_screens(self):
+		self._login_staff()
 		for tela, embedded_path in (
 			("monitoramento", "/dashboard-monitoramento/?interno=1"),
 			("auditoria", "/telas/auditoria-percurso-seguranca/?interno=1"),
@@ -467,7 +478,7 @@ class IsolatedScreenSetupTests(TestCase):
 			{
 				"nome_completo": "Maria de Teste",
 				"email_institucional": "maria.teste@uncisal.com.br",
-				"cpf": "123.456.789-01",
+				"cpf": "529.982.247-25",
 				"nivel_acesso": "coordenacao",
 				"usuario_ativo": "true",
 			},
@@ -476,20 +487,20 @@ class IsolatedScreenSetupTests(TestCase):
 		self.assertTrue(
 			UsuarioSistema.objects.filter(
 				email_institucional="maria.teste@uncisal.com.br",
-				cpf="123.456.789-01",
+				cpf="52998224725",
 			).exists()
 		)
 		list_response = self.client.get("/configuracoes/?modulo=usuarios")
 		self.assertContains(list_response, "Maria de Teste")
 		self.assertContains(list_response, "maria.teste@uncisal.com.br")
-		self.assertContains(list_response, "123.456.789-01")
+		self.assertContains(list_response, "52998224725")
 
 	def test_system_user_update_toggle_and_delete(self):
 		self._login_staff()
 		usuario = UsuarioSistema.objects.create(
 			nome_completo="Nome Original",
 			email_institucional="original@uncisal.com.br",
-			cpf="111.222.333-44",
+			cpf="11144477735",
 			nivel_acesso="recepcionista",
 			usuario_ativo=True,
 		)
@@ -500,7 +511,7 @@ class IsolatedScreenSetupTests(TestCase):
 				"usuario_id": usuario.pk,
 				"nome_completo": "Nome Atualizado",
 				"email_institucional": "atualizado@uncisal.com.br",
-				"cpf": "111.222.333-44",
+				"cpf": "111.444.777-35",
 				"nivel_acesso": "coordenacao",
 				"usuario_ativo": "true",
 			},
@@ -528,7 +539,7 @@ class IsolatedScreenSetupTests(TestCase):
 		UsuarioSistema.objects.create(
 			nome_completo="Usuário Existente",
 			email_institucional="existente@uncisal.com.br",
-			cpf="987.654.321-00",
+			cpf="39053344705",
 			nivel_acesso="recepcionista",
 		)
 		response = self.client.post(
@@ -536,7 +547,7 @@ class IsolatedScreenSetupTests(TestCase):
 			{
 				"nome_completo": "Usuário Duplicado",
 				"email_institucional": "existente@uncisal.com.br",
-				"cpf": "987.654.321-00",
+				"cpf": "390.533.447-05",
 				"nivel_acesso": "super_admin",
 			},
 		)
@@ -552,17 +563,29 @@ class IsolatedScreenSetupTests(TestCase):
 		self.assertEqual(response.status_code, 200)
 		self.assertContains(response, "Atendimentos do Dia")
 
+	def _encaixes_para_busca(self):
+		EncaixePaciente.objects.create(
+			nome_completo="Ana Clara Souza", cpf="01234567890", senha="A001", posicao_fila=1
+		)
+		EncaixePaciente.objects.create(
+			nome_completo="João Pedro Lima", cpf="98765432100", senha="A002", posicao_fila=2
+		)
+
 	def test_auditoria_search_filter(self):
 		self._login_staff()
+		self._encaixes_para_busca()
 		response = self.client.get("/telas/auditoria-percurso-seguranca/?q=Ana")
 		self.assertEqual(response.status_code, 200)
 		self.assertContains(response, "Ana Clara")
+		self.assertNotContains(response, "João Pedro")
 
 	def test_auditoria_search_filter_cpf(self):
 		self._login_staff()
-		response = self.client.get("/telas/auditoria-percurso-seguranca/?q=01234567890")
+		self._encaixes_para_busca()
+		response = self.client.get("/telas/auditoria-percurso-seguranca/?q=987.654.321-00")
 		self.assertEqual(response.status_code, 200)
 		self.assertContains(response, "João Pedro")
+		self.assertNotContains(response, "Ana Clara")
 
 	def test_auditoria_status_filter(self):
 		self._login_staff()
@@ -616,6 +639,7 @@ class IsolatedScreenSetupTests(TestCase):
 				"data_nascimento": "1990-05-10",
 				"email": "joao@example.com",
 				"senha": "SenhaForte123!",
+				"confirmar_senha": "SenhaForte123!",
 			},
 		)
 		self.assertRedirects(response, "/login/")
@@ -739,7 +763,9 @@ class FluxoAtendimentoIntegrationTests(TestCase):
 		from core.services import registrar_checkin
 		encaixe = registrar_checkin(self.paciente, "1990-05-10", "Mae Teste")
 
-		response = self.client.post("/sistema/chamar/", {"senha": encaixe.senha})
+		response = self.client.post(
+			"/sistema/chamar/", {"senha": encaixe.senha}, headers={"x-requested-with": "XMLHttpRequest"}
+		)
 		self.assertEqual(response.status_code, 401)
 
 	def test_chamar_paciente_rejeita_status_invalido(self):

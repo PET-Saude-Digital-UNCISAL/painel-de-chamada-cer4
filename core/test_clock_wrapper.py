@@ -1,14 +1,14 @@
 from datetime import datetime
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import TestCase
 from django.utils import timezone
 
 from core.business_rules import can_run_reception_workflow, is_deadline_expired
 from core.services import get_auditoria_percurso_context
 
 
-class ClockWrapperTests(SimpleTestCase):
+class ClockWrapperTests(TestCase):
     @patch("core.business_rules.SystemClock.now")
     def test_reception_workflow_blocked_on_weekend(self, mock_now):
         # Saturday (weekend) should block the workflow.
