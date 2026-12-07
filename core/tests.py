@@ -1133,3 +1133,93 @@ class HierarquiaAcessoTests(TestCase):
 		self.client.logout()
 		self._entrar_como(UsuarioSistema.NivelAcesso.SUPER_ADMIN, "33333333333")
 		self.assertIn('id="delete-user-button"', self.client.get("/configuracoes/?interno=1").content.decode())
+
+
+class MetricasDashboardTests(TestCase):
+	"""Metricas do dashboard e da qualidade: calculadas no banco (ORM) e com
+	entrada validada por Form -- parametro invalido vira 400, nao 500."""
+
+	def setUp(self):
+		from datetime import timedelta
+
+		from django.utils import timezone
+
+		usuario = UsuarioSistema.objects.create(
+			nome_completo="Coord", email_institucional="coord@teste.com",
+			cpf="22222222222", nivel_acesso=UsuarioSistema.NivelAcesso.COORDENACAO,
+		)
+		sessao = self.client.session
+		sessao["staff_usuario_id"] = usuario.pk
+		sessao.save()
+		self.hoje = timezone.localdate()
+		agora = timezone.now()
+		S = EncaixePaciente.Status
+
+		def encaixe(n, status, sala="", espera_min=None, justificativa="", dias_atras=0):
+			e = EncaixePaciente.objects.create(
+				nome_completo=f"P{n}", cpf=f"0000000000{n}", senha=f"A{n}", posicao_fila=n,
+				status=status, sala=sala, justificativa=justificativa,
+				data_atendimento=self.hoje - timedelta(days=dias_atras),
+				chamado_em=agora if espera_min is not None else None,
+			)
+			if espera_min is not None:
+				EncaixePaciente.objects.filter(pk=e.pk).update(criado_em=agora - timedelta(minutes=espera_min))
+
+		encaixe(1, S.CONCLUIDO, sala="Sala 1", espera_min=10)
+		encaixe(2, S.CONCLUIDO, sala=" Sala 1 ", espera_min=20, justificativa="paciente deu falta")
+		encaixe(3, S.CONCLUIDO, sala="", espera_min=30)
+		encaixe(4, S.AGUARDANDO)
+		encaixe(5, S.CONCLUIDO, espera_min=5, dias_atras=2)
+
+	def test_totais_tempo_medio_e_absenteismo_calculados_no_banco(self):
+		dados = self.client.get("/api/dashboard/metrics/").json()
+		self.assertEqual(dados["totals"], {"total": 4, "aguardando": 1, "atendimento": 0, "concluidos": 3})
+		self.assertEqual(dados["tme_average"], 20.0)
+		self.assertEqual(
+			dados["tme_by_reception"],
+			[{"name": "Sala 1", "avg": 15.0}, {"name": "Sem sala", "avg": 30.0}],
+		)
+		self.assertEqual(dados["absenteismo_percentage"], 25)
+
+	def test_serie_diaria_traz_todos_os_dias_do_periodo(self):
+		dados = self.client.get("/api/dashboard/metrics/").json()
+		barras = dados["chart_bars"]
+		self.assertEqual(len(barras), 7)
+		self.assertEqual([b["height"] for b in barras][-3:], [1, 0, 4])
+
+	def test_data_invalida_devolve_400(self):
+		for rota in ("/api/dashboard/metrics/", "/api/dashboard/metrics/export/"):
+			with self.subTest(rota=rota):
+				resposta = self.client.get(rota, {"start_date": "31-02-xx"})
+				self.assertEqual(resposta.status_code, 400)
+
+	def test_exportacao_csv_usa_os_mesmos_filtros(self):
+		resposta = self.client.get("/api/dashboard/metrics/export/", {"shift": "manha"})
+		self.assertEqual(resposta.status_code, 200)
+		self.assertEqual(resposta["Content-Type"], "text/csv")
+
+	def test_qualidade_dias_invalido_devolve_400_e_padrao_30(self):
+		self.assertEqual(self.client.get("/api/dashboard/qualidade-metrics/", {"days": "abc"}).status_code, 400)
+		dados = self.client.get("/api/dashboard/qualidade-metrics/").json()
+		self.assertEqual(dados["total"], 0)
+		self.assertEqual([k["title"] for k in dados["kpis"]][0], "Satisfação Geral")
+
+	def test_qualidade_distribuicao_e_atributos(self):
+		from apps.core_domain.models import PesquisaSatisfacao
+
+		for nota in (5, 4, 3, 1):
+			PesquisaSatisfacao.objects.create(nota=nota, nota_espera=nota, comentario="ok" if nota == 1 else "")
+		dados = self.client.get("/api/dashboard/qualidade-metrics/").json()
+		self.assertEqual(dados["distribuicao"], {"1": 1, "2": 0, "3": 1, "4": 1, "5": 1})
+		espera = next(a for a in dados["atributos"] if a["nome"] == "ESPERA")
+		self.assertEqual((espera["otimo"], espera["bom"], espera["regular"], espera["ruim"]), (50, 25, 0, 25))
+		atendimento = next(a for a in dados["atributos"] if a["nome"] == "ATENDIMENTO")
+		self.assertEqual(atendimento["positivo"], 0)
+		self.assertEqual(len(dados["alertas"]), 1)
+		self.assertEqual(len(dados["feedbacks"]), 1)
+
+	def test_dashboard_monitoramento_renderiza_em_portugues(self):
+		resposta = self.client.get("/dashboard-monitoramento/?interno=1")
+		self.assertEqual(resposta.status_code, 200)
+		self.assertEqual(len(resposta.context["chart"]["bars"]), 7)
+		self.assertRegex(resposta.context["current_date"], r"^\d{2} de [a-zçú]+ de \d{4}$")
