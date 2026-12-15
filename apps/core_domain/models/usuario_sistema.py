@@ -29,6 +29,9 @@ class UsuarioSistema(SenhaMixin, models.Model):
     # Soft delete: desativar em vez de apagar preserva o historico de quem
     # fez o que (auditoria, encaixes registrados por este usuario etc.).
     usuario_ativo = models.BooleanField(default=True)
+    # Senha provisoria definida por um administrador (cadastro ou redefinicao):
+    # no proximo login o colaborador so consegue trocar a senha, nada mais.
+    deve_trocar_senha = models.BooleanField(default=False)
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
 

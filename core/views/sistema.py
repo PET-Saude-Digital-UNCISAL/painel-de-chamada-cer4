@@ -24,7 +24,13 @@ from core.forms import AlterarSenhaForm, MeuPerfilForm, PacientePerfilForm, Usua
 from core.importer import process_appointment_file
 from core.models import Agendamento, EncaixePaciente, NivelAcessoPermissao, UsuarioSistema
 from core.auth_decorators import permissao_requerida, staff_required
-from core.sessao import SESSAO_STAFF, paciente_da_sessao, usuario_staff_da_sessao
+from core.sessao import (
+    SESSAO_STAFF,
+    concluir_troca_de_senha,
+    paciente_da_sessao,
+    troca_de_senha_pendente,
+    usuario_staff_da_sessao,
+)
 from core.services import dashboard
 from core.services import (
     get_auditoria_percurso_context,
@@ -820,7 +826,8 @@ def meu_perfil_view(request):
             "papel_perfil": papel,
 
             "senha_form": AlterarSenhaForm(),
-
+            "senha_obrigatoria": troca_pendente,
+            "abrir_modal_senha": troca_pendente,
         }
 
         if extra:
@@ -832,13 +839,10 @@ def meu_perfil_view(request):
 
 
     interno = request.GET.get("interno") == "1"
-
-
-
     paciente = paciente_da_sessao(request)
-
     usuario = usuario_staff_da_sessao(request)
-
+    # Senha provisoria: a unica coisa que o colaborador pode fazer e trocar.
+    troca_pendente = bool(usuario) and troca_de_senha_pendente(request)
     if not paciente and not usuario:
 
         return render(request, "core/meu_perfil.html", _ctx(
@@ -876,15 +880,17 @@ def meu_perfil_view(request):
             senha_form = AlterarSenhaForm(request.POST, instancia=instancia)
 
             if senha_form.is_valid():
-
                 instancia.set_senha(senha_form.cleaned_data["nova_senha"])
-
-                instancia.save(update_fields=["senha_hash", "atualizado_em"])
-
+                campos = ["senha_hash", "atualizado_em"]
+                if isinstance(instancia, UsuarioSistema) and instancia.deve_trocar_senha:
+                    instancia.deve_trocar_senha = False
+                    campos.append("deve_trocar_senha")
+                instancia.save(update_fields=campos)
+                if troca_pendente:
+                    concluir_troca_de_senha(request)
+                    return redirect("sistema-interno")
                 return render(request, "core/meu_perfil.html", _ctx(
-
                     interno, usuario, paciente, form, {"senha_sucesso": True}
-
                 ))
 
             return render(request, "core/meu_perfil.html", _ctx(

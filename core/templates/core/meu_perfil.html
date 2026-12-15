@@ -15,6 +15,7 @@
 <div class="senha-modal{% if abrir_modal_senha %} show{% endif %}" id="senha-modal" role="dialog" aria-modal="true" aria-labelledby="senha-modal-title">
     <div class="senha-modal-header"><h3 id="senha-modal-title">Alterar Senha</h3><button type="button" id="senha-modal-close" aria-label="Fechar"><i data-lucide="x"></i></button></div>
     <div class="senha-modal-divider"></div>
+    {% if senha_obrigatoria %}<div class="senha-modal-error" role="alert">Sua senha é provisória. Defina uma nova senha para acessar o sistema.</div>{% endif %}
     <p class="senha-modal-hint">Sua nova senha deve ter pelo menos 8 caracteres e incluir uma combinação de letras e números.</p>
     <form method="post" action="{% url 'meu-perfil' %}{% if interno %}?interno=1{% endif %}">{% csrf_token %}<input type="hidden" name="action" value="trocar_senha">
     {% if senha_form.non_field_errors %}<div class="senha-modal-error">{{ senha_form.non_field_errors.0 }}</div>{% endif %}

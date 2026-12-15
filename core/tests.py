@@ -1,6 +1,7 @@
 from datetime import date
 
-from django.test import TestCase, override_settings
+from django.core.cache import cache
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import resolve, reverse
 
 from core.dev_builders import build_fake_screen_list, build_mocked_screen_payload
@@ -481,6 +482,7 @@ class IsolatedScreenSetupTests(TestCase):
 				"cpf": "529.982.247-25",
 				"nivel_acesso": "coordenacao",
 				"usuario_ativo": "true",
+				"senha_provisoria": "Provisoria123!",
 			},
 		)
 		self.assertRedirects(response, "/configuracoes/?modulo=usuarios&resultado=criado")
@@ -972,6 +974,7 @@ class LoginNativoDjangoTests(TestCase):
 	SENHA = "SenhaForte123!"
 
 	def setUp(self):
+		cache.clear()
 		self.usuario = UsuarioSistema(
 			nome_completo="Staff Login",
 			email_institucional="staff.login@uncisal.com.br",
@@ -1023,8 +1026,28 @@ class LoginNativoDjangoTests(TestCase):
 
 	def test_logout_limpa_a_sessao(self):
 		self.client.post(reverse("login"), {"cpf": self.CPF_STAFF, "senha": self.SENHA})
-		self.client.get(reverse("logout"))
+		self.client.post(reverse("logout"))
 		self.assertNotIn("staff_usuario_id", self.client.session)
+
+	def test_logout_por_get_nao_desloga(self):
+		"""Um link/imagem em outra pagina nao pode encerrar a sessao."""
+		self.client.post(reverse("login"), {"cpf": self.CPF_STAFF, "senha": self.SENHA})
+		self.assertEqual(self.client.get(reverse("logout")).status_code, 405)
+		self.assertIn("staff_usuario_id", self.client.session)
+
+	def test_logout_exige_csrf(self):
+		from django.test import Client
+
+		cliente = Client(enforce_csrf_checks=True)
+		cliente.post(reverse("login"), {"cpf": self.CPF_STAFF, "senha": self.SENHA})
+		self.assertEqual(cliente.post(reverse("logout")).status_code, 403)
+
+	def test_botao_sair_do_menu_envia_post_com_csrf(self):
+		self.client.post(reverse("login"), {"cpf": self.CPF_STAFF, "senha": self.SENHA})
+		html = self.client.get(reverse("sistema-interno")).content.decode()
+		self.assertIn('action="/logout/"', html)
+		self.assertIn("csrfmiddlewaretoken", html)
+		self.assertNotIn('href="/logout/"', html)
 
 	def test_cpf_inexistente_e_senha_errada_dao_a_mesma_mensagem(self):
 		erradas = (
@@ -1249,3 +1272,204 @@ class MetricasDashboardTests(TestCase):
 		self.assertEqual(resposta.status_code, 200)
 		self.assertEqual(len(resposta.context["chart"]["bars"]), 7)
 		self.assertRegex(resposta.context["current_date"], r"^\d{2} de [a-zçú]+ de \d{4}$")
+
+
+class LimiteTentativasLoginTests(TestCase):
+	"""Forca bruta: apos varias falhas o CPF (e o IP) ficam bloqueados por um
+	tempo, inclusive para a senha correta, em todas as portas de entrada."""
+
+	CPF = "52998224725"
+	OUTRO_CPF = "39053344705"
+	SENHA = "SenhaForte123!"
+
+	def setUp(self):
+		cache.clear()
+		self.addCleanup(cache.clear)
+		for cpf, email in ((self.CPF, "a@teste.com"), (self.OUTRO_CPF, "b@teste.com")):
+			usuario = UsuarioSistema(
+				nome_completo="Staff", email_institucional=email, cpf=cpf,
+				nivel_acesso=UsuarioSistema.NivelAcesso.RECEPCIONISTA,
+			)
+			usuario.set_senha(self.SENHA)
+			usuario.save()
+
+	def _entrar(self, cpf, senha, **extra):
+		return self.client.post(reverse("login"), {"cpf": cpf, "senha": senha}, **extra)
+
+	def test_bloqueia_o_cpf_apos_o_limite_mesmo_com_a_senha_certa(self):
+		for _ in range(5):
+			self.assertContains(self._entrar(self.CPF, "errada"), "CPF ou senha inválidos")
+		resposta = self._entrar(self.CPF, self.SENHA)
+		self.assertContains(resposta, "Muitas tentativas")
+		self.assertNotIn("staff_usuario_id", self.client.session)
+
+	def test_outro_cpf_nao_e_afetado(self):
+		for _ in range(5):
+			self._entrar(self.CPF, "errada")
+		self.assertRedirects(
+			self._entrar(self.OUTRO_CPF, self.SENHA), reverse("sistema-interno"), fetch_redirect_response=False
+		)
+
+	def test_login_correto_zera_o_contador_do_cpf(self):
+		for _ in range(4):
+			self._entrar(self.CPF, "errada")
+		self._entrar(self.CPF, self.SENHA)
+		self.client.post(reverse("logout"))
+		for _ in range(4):
+			self.assertContains(self._entrar(self.CPF, "errada"), "CPF ou senha inválidos")
+
+	@override_settings(LOGIN_MAX_FALHAS_POR_IP=3)
+	def test_bloqueia_o_ip_que_testa_varios_cpfs(self):
+		for cpf in ("11144477735", "52998224725", "39053344705"):
+			self._entrar(cpf, "errada")
+		self.assertContains(self._entrar("11144477735", "qualquer"), "Muitas tentativas")
+
+	@override_settings(NUM_PROXIES_CONFIAVEIS=1)
+	def test_ip_vem_do_proxy_confiavel_e_ignora_valor_forjado(self):
+		from core.services.limite_login import ip_do_cliente
+
+		req = RequestFactory().get("/", HTTP_X_FORWARDED_FOR="6.6.6.6, 201.0.0.9", REMOTE_ADDR="10.0.0.1")
+		self.assertEqual(ip_do_cliente(req), "201.0.0.9")
+
+	@override_settings(NUM_PROXIES_CONFIAVEIS=0)
+	def test_sem_proxy_confiavel_usa_remote_addr(self):
+		from core.services.limite_login import ip_do_cliente
+
+		req = RequestFactory().get("/", HTTP_X_FORWARDED_FOR="6.6.6.6", REMOTE_ADDR="10.0.0.1")
+		self.assertEqual(ip_do_cliente(req), "10.0.0.1")
+
+	def test_api_de_login_do_paciente_tambem_limita(self):
+		paciente = Paciente(nome_completo="Pac Teste", cpf="11144477735", email="p@teste.com")
+		paciente.set_senha(self.SENHA)
+		paciente.save()
+		url = "/api/v1/pacientes/login/"
+		for _ in range(5):
+			self.assertEqual(self.client.post(url, {"cpf": paciente.cpf, "senha": "errada"}).status_code, 400)
+		resposta = self.client.post(url, {"cpf": paciente.cpf, "senha": self.SENHA})
+		self.assertEqual(resposta.status_code, 400)
+		self.assertIn("Muitas tentativas", str(resposta.json()))
+
+
+class PrimeiroAcessoSenhaProvisoriaTests(TestCase):
+	"""Colaborador criado em Configuracoes nasce com senha provisoria e so
+	consegue trocar a senha ate defini-la."""
+
+	ADMIN_CPF = "11144477735"
+	NOVO_CPF = "52998224725"
+	PROVISORIA = "Provisoria123!"
+	NOVA = "SenhaNova456!"
+
+	def setUp(self):
+		cache.clear()
+		self.addCleanup(cache.clear)
+		admin = UsuarioSistema(
+			nome_completo="Admin Teste", email_institucional="admin@teste.com", cpf=self.ADMIN_CPF,
+			nivel_acesso=UsuarioSistema.NivelAcesso.SUPER_ADMIN,
+		)
+		admin.set_senha("AdminSenha123!")
+		admin.save()
+		self.client.post(reverse("login"), {"cpf": self.ADMIN_CPF, "senha": "AdminSenha123!"})
+
+	def _dados(self, **extra):
+		dados = {
+			"nome_completo": "Maria Nova", "email_institucional": "maria.nova@teste.com",
+			"cpf": self.NOVO_CPF, "nivel_acesso": "recepcionista", "usuario_ativo": "true",
+			"senha_provisoria": self.PROVISORIA,
+		}
+		dados.update(extra)
+		return dados
+
+	def _criar_e_entrar_como_novo(self):
+		self.client.post("/configuracoes/", self._dados())
+		self.client.post(reverse("logout"))
+		return self.client.post(reverse("login"), {"cpf": self.NOVO_CPF, "senha": self.PROVISORIA})
+
+	def test_cadastro_exige_senha_provisoria(self):
+		resposta = self.client.post("/configuracoes/", self._dados(senha_provisoria=""))
+		self.assertEqual(resposta.status_code, 200)
+		self.assertContains(resposta, "Defina uma senha provisória")
+		self.assertFalse(UsuarioSistema.objects.filter(cpf=self.NOVO_CPF).exists())
+
+	def test_cadastro_rejeita_senha_fraca(self):
+		resposta = self.client.post("/configuracoes/", self._dados(senha_provisoria="123"))
+		self.assertEqual(resposta.status_code, 200)
+		self.assertFalse(UsuarioSistema.objects.filter(cpf=self.NOVO_CPF).exists())
+
+	def test_novo_colaborador_nasce_com_senha_provisoria_que_permite_login(self):
+		self.client.post("/configuracoes/", self._dados())
+		novo = UsuarioSistema.objects.get(cpf=self.NOVO_CPF)
+		self.assertTrue(novo.deve_trocar_senha)
+		self.assertTrue(novo.checar_senha(self.PROVISORIA))
+
+	def test_com_senha_provisoria_so_a_troca_de_senha_e_liberada(self):
+		self._criar_e_entrar_como_novo()
+		for rota in ("/sistema-interno/", "/dashboard-monitoramento/", "/telas/auditoria-percurso-seguranca/"):
+			with self.subTest(rota=rota):
+				self.assertRedirects(
+					self.client.get(rota), "/meu-perfil/?forcar=1", fetch_redirect_response=False
+				)
+		pagina = self.client.get("/meu-perfil/?forcar=1")
+		self.assertEqual(pagina.status_code, 200)
+		self.assertContains(pagina, "Sua senha é provisória")
+		self.assertContains(pagina, 'class="senha-modal show"')
+
+	def test_requisicao_ajax_bloqueada_com_json(self):
+		self._criar_e_entrar_como_novo()
+		resposta = self.client.get("/api/dashboard/metrics/", headers={"x-requested-with": "XMLHttpRequest"})
+		self.assertEqual(resposta.status_code, 403)
+
+	def test_logout_continua_liberado(self):
+		self._criar_e_entrar_como_novo()
+		self.assertRedirects(self.client.post(reverse("logout")), "/login/", fetch_redirect_response=False)
+		self.assertNotIn("staff_usuario_id", self.client.session)
+
+	def test_trocar_a_senha_libera_o_sistema(self):
+		self._criar_e_entrar_como_novo()
+		resposta = self.client.post(
+			"/meu-perfil/",
+			{"action": "trocar_senha", "senha_atual": self.PROVISORIA,
+			 "nova_senha": self.NOVA, "confirmar_nova_senha": self.NOVA},
+		)
+		self.assertRedirects(resposta, reverse("sistema-interno"), fetch_redirect_response=False)
+		novo = UsuarioSistema.objects.get(cpf=self.NOVO_CPF)
+		self.assertFalse(novo.deve_trocar_senha)
+		self.assertTrue(novo.checar_senha(self.NOVA))
+		self.assertEqual(self.client.get("/dashboard-monitoramento/").status_code, 200)
+
+	def test_senha_atual_errada_mantem_o_bloqueio(self):
+		self._criar_e_entrar_como_novo()
+		self.client.post(
+			"/meu-perfil/",
+			{"action": "trocar_senha", "senha_atual": "errada",
+			 "nova_senha": self.NOVA, "confirmar_nova_senha": self.NOVA},
+		)
+		self.assertTrue(UsuarioSistema.objects.get(cpf=self.NOVO_CPF).deve_trocar_senha)
+		self.assertRedirects(
+			self.client.get("/sistema-interno/"), "/meu-perfil/?forcar=1", fetch_redirect_response=False
+		)
+
+	def test_editar_sem_senha_nao_altera_a_senha_de_ninguem(self):
+		self.client.post("/configuracoes/", self._dados())
+		novo = UsuarioSistema.objects.get(cpf=self.NOVO_CPF)
+		UsuarioSistema.objects.filter(pk=novo.pk).update(deve_trocar_senha=False)
+		self.client.post(
+			"/configuracoes/",
+			self._dados(action="update", usuario_id=novo.pk, nome_completo="Maria Editada", senha_provisoria=""),
+		)
+		novo.refresh_from_db()
+		self.assertEqual(novo.nome_completo, "Maria Editada")
+		self.assertFalse(novo.deve_trocar_senha)
+		self.assertTrue(novo.checar_senha(self.PROVISORIA))
+
+	def test_redefinir_senha_pelo_administrador_exige_nova_troca(self):
+		self.client.post("/configuracoes/", self._dados())
+		novo = UsuarioSistema.objects.get(cpf=self.NOVO_CPF)
+		UsuarioSistema.objects.filter(pk=novo.pk).update(deve_trocar_senha=False)
+		self.client.post(
+			"/configuracoes/",
+			self._dados(action="update", usuario_id=novo.pk, senha_provisoria="Redefinida789!"),
+		)
+		novo.refresh_from_db()
+		self.assertTrue(novo.deve_trocar_senha)
+		self.assertTrue(novo.checar_senha("Redefinida789!"))
+		self.assertFalse(novo.checar_senha(self.PROVISORIA))

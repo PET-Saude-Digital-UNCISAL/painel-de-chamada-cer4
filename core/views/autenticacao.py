@@ -8,10 +8,12 @@ A sessao e lida/gravada so por `core.sessao`; a regra de CPF + senha vive em
 from django.db import IntegrityError
 from django.shortcuts import redirect, render
 from django.views.decorators.clickjacking import xframe_options_sameorigin
+from django.views.decorators.http import require_POST
 
 from apps.core_domain.auditoria import sem_ator
 from core.forms import CadastroPacienteForm, LoginPacienteForm
 from core.services import get_cadastro_context, get_login_context
+from core.services.limite_login import ip_do_cliente
 from core.sessao import (
     encerrar_sessao,
     iniciar_sessao_paciente,
@@ -31,7 +33,7 @@ def login_view(request):
         return redirect("sistema-interno")
 
     if request.method == "POST":
-        form = LoginPacienteForm(request.POST)
+        form = LoginPacienteForm(request.POST, ip=ip_do_cliente(request))
         if form.is_valid():
             usuario = form.cleaned_data.get("usuario_autenticado")
             if usuario:
@@ -69,8 +71,10 @@ def cadastro_view(request):
     return render(request, "mobile/cadastro.html", context)
 
 
+@require_POST
 def logout_view(request):
     """Encerra a sessao (paciente ou staff, tanto faz quem esta logado) e
-    manda de volta pro login."""
+    manda de volta pro login. Somente POST (com CSRF): um GET deslogaria o
+    usuario so por abrir um link ou carregar uma imagem de outra pagina."""
     encerrar_sessao(request)
     return redirect("login")

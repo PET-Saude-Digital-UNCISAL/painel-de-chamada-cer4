@@ -11,15 +11,14 @@ from core.models import Paciente, UsuarioSistema
 
 SESSAO_STAFF = "staff_usuario_id"
 SESSAO_PACIENTE = "paciente_id"
-
-
+SESSAO_TROCAR_SENHA = "staff_deve_trocar_senha"
 def iniciar_sessao_staff(request, usuario: UsuarioSistema) -> None:
     """Abre sessao de colaborador, descartando qualquer sessao anterior
     (evita fixacao de sessao e mistura de staff com paciente)."""
     request.session.flush()
     request.session[SESSAO_STAFF] = usuario.pk
-
-
+    if usuario.deve_trocar_senha:
+        request.session[SESSAO_TROCAR_SENHA] = True
 def iniciar_sessao_paciente(request, paciente: Paciente) -> None:
     """Abre sessao de paciente, descartando qualquer sessao anterior."""
     request.session.flush()
@@ -46,3 +45,15 @@ def paciente_da_sessao(request) -> Paciente | None:
     if not pid:
         return None
     return Paciente.objects.filter(pk=pid, paciente_ativo=True).first()
+
+
+def troca_de_senha_pendente(request) -> bool:
+    """True enquanto o colaborador logado ainda usa a senha provisoria."""
+    return bool(request.session.get(SESSAO_TROCAR_SENHA))
+
+
+def concluir_troca_de_senha(request) -> None:
+    """Chamada depois que o colaborador definiu a propria senha. Troca a chave
+    da sessao, como se faz sempre que as credenciais mudam."""
+    request.session.pop(SESSAO_TROCAR_SENHA, None)
+    request.session.cycle_key()

@@ -6,6 +6,7 @@ from apps.core_domain.senha import validar_senha_nova
 from core.business_rules import cpf_e_valido
 from core.models import Paciente, TipoAtendimentoEncaixe, UsuarioSistema
 from core.services.autenticacao import autenticar_credenciais
+from core.services.limite_login import LoginBloqueado
 
 
 class EncaixeForm(forms.Form):
@@ -47,11 +48,37 @@ class UsuarioSistemaForm(forms.ModelForm):
     """Formulário de cadastro/edição de colaborador na tela de Configurações."""
 
     cpf = forms.CharField(max_length=14)
+    # Nao existe no model (la fica so o hash). Obrigatoria ao cadastrar; ao
+    # editar, preenche-la redefine a senha. Em ambos os casos o colaborador
+    # precisa trocar a senha no proximo acesso.
+    senha_provisoria = forms.CharField(
+        required=False,
+        label="Senha provisória",
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
 
     class Meta:
         model = UsuarioSistema
         fields = ("nome_completo", "email_institucional", "cpf", "nivel_acesso", "usuario_ativo")
 
+    def clean_senha_provisoria(self):
+        senha = self.cleaned_data["senha_provisoria"]
+        if not senha:
+            if self.instance.pk is None:
+                raise forms.ValidationError("Defina uma senha provisória para o primeiro acesso.")
+            return ""
+        validar_senha_nova(senha)
+        return senha
+
+    def save(self, commit=True):
+        usuario = super().save(commit=False)
+        senha = self.cleaned_data.get("senha_provisoria")
+        if senha:
+            usuario.set_senha(senha)
+            usuario.deve_trocar_senha = True
+        if commit:
+            usuario.save()
+        return usuario
     def clean_cpf(self):
         digits = re.sub(r"\D", "", self.cleaned_data["cpf"])
         if len(digits) != 11:
@@ -228,6 +255,10 @@ class LoginPacienteForm(forms.Form):
             raise forms.ValidationError("CPF inválido.")
         return re.sub(r"\D", "", cpf)
 
+    def __init__(self, *args, ip="", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.ip = ip
+
     def clean(self):
         # Um unico formulario de login serve tanto pro paciente quanto pro
         # colaborador. A regra de autenticacao mora em
@@ -238,7 +269,10 @@ class LoginPacienteForm(forms.Form):
         senha = cleaned.get("senha")
 
         if cpf and senha:
-            usuario, paciente = autenticar_credenciais(cpf, senha)
+            try:
+                usuario, paciente = autenticar_credenciais(cpf, senha, ip=self.ip)
+            except LoginBloqueado as erro:
+                raise forms.ValidationError(str(erro)) from erro
             if usuario:
                 cleaned["usuario_autenticado"] = usuario
             elif paciente:

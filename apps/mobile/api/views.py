@@ -107,7 +107,7 @@ class PacienteAuthViewSet(viewsets.GenericViewSet):
 
     @action(detail=False, methods=["post"], url_path="login")
     def login(self, request):
-        serializer = PacienteLoginSerializer(data=request.data)
+        serializer = PacienteLoginSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         paciente = serializer.validated_data["paciente"]
         return Response({

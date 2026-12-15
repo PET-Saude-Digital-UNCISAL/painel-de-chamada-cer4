@@ -187,13 +187,14 @@
             <div class="edit-modal-header"><div><h2 id="edit-user-modal-title">Editar Usuário</h2><p>Atualize as informações cadastrais do colaborador.</p></div><button class="edit-modal-close" type="button" data-close-edit-modal aria-label="Fechar"><i data-lucide="x"></i></button></div>
             <form id="edit-user-form" method="post" action="{{ configuracoes_action_url }}">
                 {% csrf_token %}<input id="edit-action" type="hidden" name="action" value="update"><input id="edit-user-id" type="hidden" name="usuario_id">
-                {% if edit_form.errors %}<div class="edit-form-errors">Revise os campos. CPF e e-mail não podem estar duplicados.</div>{% endif %}
+                {% if edit_form.errors %}<div class="edit-form-errors">Revise os campos. CPF e e-mail não podem estar duplicados.{% for erro in edit_form.senha_provisoria.errors %} {{ erro }}{% endfor %}</div>{% endif %}
                 <div class="edit-form-body">
                     <div class="edit-form-grid">
                         <label class="form-field"><span>Nome Completo</span><input id="edit-user-name" name="nome_completo" type="text" required></label>
                         <label class="form-field"><span>E-mail Institucional</span><input id="edit-user-email" name="email_institucional" type="email" required></label>
                         <label class="form-field"><span>CPF</span><input id="edit-user-cpf" name="cpf" type="text" inputmode="numeric" maxlength="14" required></label>
                         <label class="form-field"><span>Cargo / Função</span><select id="edit-user-role" name="nivel_acesso" required><option value="recepcionista">Recepcionista</option><option value="coordenacao">Coordenação</option><option value="super_admin">Super Admin</option></select></label>
+                        <label class="form-field" style="grid-column:1/-1"><span>Redefinir Senha (opcional)</span><input id="edit-user-password" name="senha_provisoria" type="password" autocomplete="new-password" placeholder="Deixe em branco para manter a senha atual"></label>
                     </div>
                     <div class="edit-active-field"><i data-lucide="shield-check"></i><span><strong>Usuário Ativo</strong><small>Permitir acesso ao sistema</small></span><label class="switch"><input id="edit-user-active" name="usuario_ativo" type="checkbox" value="true"><span></span></label></div>
                 </div>
@@ -207,13 +208,15 @@
             <div class="user-modal-header"><h2 id="user-modal-title">Novo Usuário</h2></div>
             <form class="new-user-form" id="new-user-form" method="post" action="{{ configuracoes_action_url }}">
                 {% csrf_token %}<input type="hidden" name="action" value="create">
-                {% if usuario_form.errors %}<div class="form-errors">Revise os campos. CPF e e-mail não podem estar duplicados.</div>{% endif %}
+                {% if usuario_form.errors %}<div class="form-errors">Revise os campos. CPF e e-mail não podem estar duplicados.{% for erro in usuario_form.senha_provisoria.errors %} {{ erro }}{% endfor %}</div>{% endif %}
                 <label class="form-field"><span>Nome Completo</span><input id="new-user-name" name="nome_completo" type="text" value="{{ usuario_form.nome_completo.value|default:'' }}" placeholder="Ex: Ana Maria Silva" autocomplete="name" required></label>
                 <label class="form-field"><span>E-mail Institucional</span><input name="email_institucional" type="email" value="{{ usuario_form.email_institucional.value|default:'' }}" placeholder="ana.silva@clinicalcentral.com.br" autocomplete="email" required></label>
                 <div class="form-columns">
                     <label class="form-field"><span>CPF</span><input id="new-user-cpf" name="cpf" type="text" value="{{ usuario_form.cpf.value|default:'' }}" inputmode="numeric" placeholder="000.000.000-00" maxlength="14" required></label>
                     <label class="form-field"><span>Cargo/Nível de Acesso</span><select name="nivel_acesso" required><option value="recepcionista" {% if usuario_form.nivel_acesso.value == 'recepcionista' %}selected{% endif %}>Recepcionista</option><option value="coordenacao" {% if usuario_form.nivel_acesso.value == 'coordenacao' %}selected{% endif %}>Coordenação</option><option value="super_admin" {% if usuario_form.nivel_acesso.value == 'super_admin' %}selected{% endif %}>Super Admin</option></select></label>
                 </div>
+                <label class="form-field"><span>Senha Provisória</span><input name="senha_provisoria" type="password" autocomplete="new-password" placeholder="Mínimo de 8 caracteres, com letras e números" required></label>
+                <p class="form-hint">O colaborador será obrigado a trocar esta senha no primeiro acesso.</p>
                 <div class="active-field"><span><strong>Usuário Ativo</strong><small>O usuário terá acesso imediato ao sistema</small></span><label class="switch"><input name="usuario_ativo" type="checkbox" value="true" {% if usuario_form.usuario_ativo.value is not False %}checked{% endif %}><span></span></label></div>
                 <div class="modal-actions"><button class="cancel-user-button" type="button" data-close-user-modal>Cancelar</button><button class="register-user-button" type="submit">Cadastrar Usuário</button></div>
             </form>
@@ -392,6 +395,7 @@
                 if (button) {
                     lastEditButton = button;
                     editFields.id.value = button.dataset.userId;
+                    document.getElementById("edit-user-password").value = "";
                     editFields.name.value = button.dataset.userName;
                     editFields.email.value = button.dataset.userEmail;
                     editFields.cpf.value = button.dataset.userCpf;

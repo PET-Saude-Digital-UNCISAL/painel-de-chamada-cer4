@@ -18,6 +18,8 @@
         .nav-icon { width:15px; height:15px; flex:none; stroke:currentColor; stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; }
         .drawer-footer { padding:12px 7px; border-top:1px solid var(--line); margin-top:auto; }
         .drawer { display:flex; flex-direction:column; }
+        .drawer-footer form { margin:0; }
+        button.nav-item { width:calc(100% - 2px); border:0; background:none; font-family:inherit; cursor:pointer; text-align:left; }
         .nav-item-logout { color:#b42318; }
         .nav-item-logout:hover { background:#fff1f0; color:#b42318; }
         .workspace { flex:1; min-width:0; min-height:100vh; }
@@ -55,10 +57,13 @@
                 {% endfor %}
             </nav>
             <div class="drawer-footer">
-                <a class="nav-item nav-item-logout" href="{% url 'logout' %}">
-                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                    <span>Sair</span>
-                </a>
+                <form method="post" action="{% url 'logout' %}" target="_top">
+                    {% csrf_token %}
+                    <button class="nav-item nav-item-logout" type="submit">
+                        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                        <span>Sair</span>
+                    </button>
+                </form>
             </div>
         </aside>
         <main class="workspace">

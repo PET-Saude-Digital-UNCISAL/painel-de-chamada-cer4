@@ -6,6 +6,7 @@ from apps.core_domain.models import Paciente, EncaixePaciente, TipoAtendimentoEn
 from apps.core_domain.business_rules import cpf_e_valido
 from apps.core_domain.senha import validar_senha_nova
 from core.services import autenticar_paciente, registrar_encaixe
+from core.services.limite_login import LoginBloqueado, ip_do_cliente
 
 
 class EncaixeSerializer(serializers.Serializer):
@@ -72,7 +73,12 @@ class PacienteLoginSerializer(serializers.Serializer):
         return re.sub(r"\D", "", value)
 
     def validate(self, data):
-        paciente = autenticar_paciente(data["cpf"], data["senha"])
+        request = self.context.get("request")
+        ip = ip_do_cliente(request) if request else ""
+        try:
+            paciente = autenticar_paciente(data["cpf"], data["senha"], ip=ip)
+        except LoginBloqueado as erro:
+            raise serializers.ValidationError(str(erro)) from erro
         if not paciente:
             raise serializers.ValidationError("CPF ou senha inválidos.")
         data["paciente"] = paciente

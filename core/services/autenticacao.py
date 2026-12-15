@@ -9,6 +9,7 @@ from django.contrib.auth.hashers import make_password
 
 from core.clock import SystemClock
 from core.models import Paciente, UsuarioSistema
+from core.services import limite_login
 from core.usuarios_teste import atalhos_login_teste
 
 
@@ -98,22 +99,41 @@ def autenticar_usuario_sistema(cpf: str, senha: str) -> UsuarioSistema | None:
     return usuario if usuario.checar_senha(senha) else None
 
 
-def autenticar_paciente(cpf: str, senha: str) -> Paciente | None:
-    """Retorna o Paciente se CPF e senha conferem e a conta esta ativa."""
+def autenticar_paciente(cpf: str, senha: str, ip: str = "") -> Paciente | None:
+    """Retorna o Paciente se CPF e senha conferem e a conta esta ativa.
+    Levanta LoginBloqueado se o CPF/IP estourou o limite de tentativas."""
+    return _com_limite(cpf, ip, lambda: _paciente_ativo_com_senha(cpf, senha))
+
+
+def _paciente_ativo_com_senha(cpf: str, senha: str) -> Paciente | None:
     paciente = Paciente.objects.filter(cpf=cpf, paciente_ativo=True).first()
     if paciente is None:
         _custo_de_hash_sem_conta(senha)
         return None
     return paciente if paciente.checar_senha(senha) else None
 
-
-def autenticar_credenciais(cpf: str, senha: str) -> tuple[UsuarioSistema | None, Paciente | None]:
+def autenticar_credenciais(cpf: str, senha: str, ip: str = "") -> tuple[UsuarioSistema | None, Paciente | None]:
     """Login unico para colaborador e paciente: tenta primeiro como
     UsuarioSistema e, se nao der, como Paciente. Retorna `(usuario, paciente)`
     com no maximo um dos dois preenchido; `(None, None)` = credenciais
     invalidas. E o unico lugar com essa regra -- usado pelo formulario de
-    login e pela API."""
-    usuario = autenticar_usuario_sistema(cpf, senha)
-    if usuario:
-        return usuario, None
-    return None, autenticar_paciente(cpf, senha)
+    login e pela API. Levanta LoginBloqueado apos muitas falhas seguidas."""
+    def tentar():
+        usuario = autenticar_usuario_sistema(cpf, senha)
+        return usuario or _paciente_ativo_com_senha(cpf, senha)
+
+    conta = _com_limite(cpf, ip, tentar)
+    if isinstance(conta, UsuarioSistema):
+        return conta, None
+    return None, conta
+
+
+def _com_limite(cpf: str, ip: str, tentar):
+    """Roda `tentar` (devolve a conta ou None) contando falhas por CPF e IP."""
+    limite_login.exigir_livre(cpf, ip)
+    conta = tentar()
+    if conta is None:
+        limite_login.registrar_falha(cpf, ip)
+    else:
+        limite_login.limpar(cpf)
+    return conta
