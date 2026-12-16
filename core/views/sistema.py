@@ -10,7 +10,8 @@ from datetime import timedelta
 
 from django import forms
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError
+from django.db.models import ProtectedError
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -227,16 +228,14 @@ def configuracoes_view(request):
                 edit_user.save(update_fields=("usuario_ativo", "atualizado_em"))
 
                 return _configuracoes_redirect(request, "status")
-
             elif action == "delete":
 
-                # Excluir e exclusivo de quem tem a permissao "deletar" (Super Admin
-                # por padrao); "usuarios" so cobre criar/editar/ativar.
-                if not pode_deletar:
-
-                    return render(request, "core/acesso_negado.html", {"usuario": usuario_logado}, status=403)
-
-                edit_user.delete()
+                try:
+                    edit_user.delete()
+                except ProtectedError:
+                    edit_user.usuario_ativo = False
+                    edit_user.save(update_fields=("usuario_ativo", "atualizado_em"))
+                    return _configuracoes_redirect(request, "desativado")
 
                 return _configuracoes_redirect(request, "excluido")
 
