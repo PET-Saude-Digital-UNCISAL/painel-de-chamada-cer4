@@ -15,7 +15,6 @@ para deixar explicito pro ruff/pyflakes que a reexportacao e intencional
 
 from core.views.sistema import (
     _configuracoes_redirect as _configuracoes_redirect,
-    _usuario_logado as _usuario_logado,
     auditoria_percurso_seguranca_view as auditoria_percurso_seguranca_view,
     configuracoes_view as configuracoes_view,
     dashboard_metrics_api as dashboard_metrics_api,

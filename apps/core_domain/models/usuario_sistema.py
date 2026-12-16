@@ -1,8 +1,9 @@
-from django.contrib.auth.hashers import check_password, make_password
 from django.db import models
 
+from apps.core_domain.senha import SenhaMixin
 
-class UsuarioSistema(models.Model):
+
+class UsuarioSistema(SenhaMixin, models.Model):
     """Conta de colaborador (recepcao, coordenacao, super admin) que acessa
     a area institucional do sistema -- login proprio, separado do login de
     autenticacao do Django (nao usa o model User padrao).
@@ -28,6 +29,9 @@ class UsuarioSistema(models.Model):
     # Soft delete: desativar em vez de apagar preserva o historico de quem
     # fez o que (auditoria, encaixes registrados por este usuario etc.).
     usuario_ativo = models.BooleanField(default=True)
+    # Senha provisoria definida por um administrador (cadastro ou redefinicao):
+    # no proximo login o colaborador so consegue trocar a senha, nada mais.
+    deve_trocar_senha = models.BooleanField(default=False)
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
 
@@ -42,12 +46,6 @@ class UsuarioSistema(models.Model):
         """Iniciais do nome pra exibir no avatar quando nao ha foto de perfil."""
         partes = self.nome_completo.split()
         return "".join(parte[0] for parte in partes[:2]).upper()
-
-    def set_senha(self, senha_plana: str) -> None:
-        self.senha_hash = make_password(senha_plana)
-
-    def checar_senha(self, senha_plana: str) -> bool:
-        return check_password(senha_plana, self.senha_hash)
 
     def __str__(self):
         return self.nome_completo

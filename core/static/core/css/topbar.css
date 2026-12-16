@@ -1,0 +1,71 @@
+/* Cabecalho unico das telas do sistema interno (partial core/_topbar.html).
+   Distribuicao: [menu? + titulo] ........ [relogio | status | usuario].
+   Altura e espacamentos fixos para o cabecalho nao "pular" entre as telas. */
+header.topbar {
+    --topbar-h: 56px;
+    --topbar-pad: 24px;
+    height: var(--topbar-h);
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 0 var(--topbar-pad);
+    border-bottom: 1px solid #edf0f4;
+    background: #fff;
+    box-sizing: border-box;
+    font-family: "Segoe UI", Arial, sans-serif;
+}
+header.topbar .brand-group { display: flex; align-items: center; gap: 12px; min-width: 0; }
+header.topbar .brand {
+    min-width: 0;
+    overflow: hidden;
+    color: #071d38;
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+header.topbar .brand span { font-weight: 500; }
+header.topbar .icon-button {
+    width: 36px; height: 36px; flex: none; display: grid; place-items: center; padding: 0;
+    border: 1px solid #dce2e9; border-radius: 6px; background: #fff; color: #071d38; cursor: pointer;
+}
+header.topbar .topbar-actions { display: flex; align-items: center; flex: none; gap: 16px; }
+header.topbar .topbar-clock { text-align: right; line-height: 1.2; }
+header.topbar .topbar-clock strong { display: block; color: #071d38; font-size: 16px; }
+header.topbar .topbar-clock small { display: block; margin-top: 2px; color: #667085; font-size: 9px; white-space: nowrap; }
+header.topbar .topbar-online {
+    height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 12px;
+    border: 1px solid #bde4d7; border-radius: 7px; background: #effaf6;
+    color: #087d5a; font-size: 11px; font-weight: 700; white-space: nowrap;
+}
+header.topbar .topbar-online::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #0aaf7b; }
+header.topbar .topbar-user {
+    display: flex; align-items: center; gap: 10px; min-width: 0; padding-left: 16px;
+    border-left: 1px solid #e6eaf0;
+}
+header.topbar .topbar-avatar {
+    width: 32px; height: 32px; flex: none; display: grid; place-items: center; object-fit: cover;
+    border-radius: 6px; background: #071d38; color: #fff; font-size: 11px; font-weight: 700;
+}
+header.topbar .topbar-user > div { min-width: 0; line-height: 1.2; }
+header.topbar .topbar-user strong,
+header.topbar .topbar-user small { display: block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header.topbar .topbar-user strong { color: #171b22; font-size: 11px; }
+header.topbar .topbar-user small { margin-top: 2px; color: #687180; font-size: 9px; }
+
+@media (max-width: 899px) {
+    header.topbar { --topbar-pad: 16px; }
+    header.topbar .topbar-actions { gap: 10px; }
+    header.topbar .topbar-clock small { display: none; }
+}
+@media (max-width: 640px) {
+    header.topbar { --topbar-pad: 12px; gap: 8px; }
+    header.topbar .brand { font-size: 15px; }
+    header.topbar .topbar-clock,
+    header.topbar .topbar-online { display: none; }
+    header.topbar .topbar-user { padding-left: 0; border-left: 0; }
+    header.topbar .topbar-user > div { display: none; }
+}

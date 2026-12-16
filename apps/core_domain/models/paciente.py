@@ -1,13 +1,13 @@
-from django.contrib.auth.hashers import check_password, make_password
 from django.db import models
 from django.db import transaction
 
 from apps.core_domain.auditoria.contexto import get_ator_atual_id
 
 from apps.core_domain.auditoria.mixins import AuditoriaMixin, ExclusaoLogicaMixin
+from apps.core_domain.senha import SenhaMixin
 
 
-class Paciente(AuditoriaMixin, ExclusaoLogicaMixin, models.Model):
+class Paciente(SenhaMixin, AuditoriaMixin, ExclusaoLogicaMixin, models.Model):
     """Cadastro de paciente, usado tanto no fluxo mobile (identificacao,
     check-in, acompanhamento) quanto como referencia para agendamentos e
     encaixes.

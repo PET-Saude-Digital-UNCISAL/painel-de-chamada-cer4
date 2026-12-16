@@ -1,9 +1,11 @@
-from django.contrib.auth.hashers import check_password
+
 from rest_framework import serializers
 
-from apps.core_domain.models import Paciente, EncaixePaciente, TipoAtendimentoEncaixe
-from apps.core_domain.business_rules import cpf_e_valido
-from core.services import registrar_encaixe
+from apps.core_domain.business_rules import apenas_digitos, cpf_e_valido
+from apps.core_domain.models import EncaixePaciente, Paciente, TipoAtendimentoEncaixe
+from apps.core_domain.senha import validar_senha_nova
+from core.services import autenticar_paciente, registrar_encaixe
+from core.services.limite_login import LoginBloqueado, ip_do_cliente
 
 
 class EncaixeSerializer(serializers.Serializer):
@@ -66,13 +68,17 @@ class PacienteLoginSerializer(serializers.Serializer):
     def validate_cpf(self, value):
         if not cpf_e_valido(value):
             raise serializers.ValidationError("CPF inválido.")
-        return value
+        # O banco guarda so os digitos; aceita tambem "000.000.000-00".
+        return apenas_digitos(value)
 
     def validate(self, data):
-        paciente = Paciente.objects.filter(
-            cpf=data["cpf"], paciente_ativo=True
-        ).first()
-        if not paciente or not paciente.checar_senha(data["senha"]):
+        request = self.context.get("request")
+        ip = ip_do_cliente(request) if request else ""
+        try:
+            paciente = autenticar_paciente(data["cpf"], data["senha"], ip=ip)
+        except LoginBloqueado as erro:
+            raise serializers.ValidationError(str(erro)) from erro
+        if not paciente:
             raise serializers.ValidationError("CPF ou senha inválidos.")
         data["paciente"] = paciente
         return data
@@ -86,12 +92,16 @@ class PacienteCadastroSerializer(serializers.ModelSerializer):
     novo com senha propria (nunca reaproveitando os campos do
     UsuarioSistema)."""
 
-    senha = serializers.CharField(min_length=8, write_only=True)
+    senha = serializers.CharField(write_only=True)
     confirmar_senha = serializers.CharField(write_only=True)
 
     class Meta:
         model = Paciente
         fields = ("nome_completo", "cpf", "data_nascimento", "email", "senha", "confirmar_senha")
+
+    def validate_senha(self, value):
+        validar_senha_nova(value)
+        return value
 
     def validate_cpf(self, value):
         digits = value
@@ -140,6 +150,7 @@ class PesquisaSatisfacaoSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         from datetime import date
+
         from apps.core_domain.models import PesquisaSatisfacao
 
         cpf = attrs["cpf"]

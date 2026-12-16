@@ -1,55 +1,35 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="pt-br">
 <head>
-    <meta charset="UTF-8">
+    <link rel="stylesheet" href="{% static 'core/css/topbar.css' %}">
+        <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gestão de Qualidade - CER III</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        .topbar{height:66px;display:flex;align-items:center;justify-content:space-between;padding:0 28px;background:#fff;border-bottom:1px solid #edf0f4;font-family:"Segoe UI",Arial,sans-serif;box-sizing:border-box;}
-        .topbar .brand-group,.topbar .topbar-actions{display:flex;align-items:center;}
-        .topbar .brand-group{gap:14px;}
-        .topbar .brand{color:#071d38;font-size:17px;font-weight:800;font-family:"Segoe UI",Arial,sans-serif;}
-        .topbar .brand span{font-weight:500;}
-        .topbar .icon-button{width:36px;height:36px;display:grid;place-items:center;border:1px solid #dce2e9;border-radius:6px;background:#fff;color:#071d38;cursor:pointer;}
-        .topbar .topbar-actions{gap:18px;}
-        .topbar .topbar-clock{text-align:right;}
-        .topbar .topbar-clock strong{display:block;font-size:16px;font-family:"Segoe UI",Arial,sans-serif;color:#071d38;}
-        .topbar .topbar-clock small{color:#667085;font-size:9px;font-family:"Segoe UI",Arial,sans-serif;}
-        .topbar .topbar-online{display:flex;align-items:center;gap:7px;padding:10px 13px;border:1px solid #bde4d7;border-radius:7px;background:#effaf6;color:#087d5a;font-size:11px;font-weight:700;}
-        .topbar .topbar-online::before{content:"";width:6px;height:6px;border-radius:50%;background:#0aaf7b;}
-        .topbar .topbar-user{display:flex;align-items:center;gap:10px;padding-left:17px;border-left:1px solid #e6eaf0;}
-        .topbar .topbar-avatar{width:31px;height:31px;display:grid;place-items:center;border-radius:6px;background:#071d38;color:#fff;font-size:11px;}
-        .topbar .topbar-user strong,.topbar .topbar-user small{display:block;}
         .topbar .topbar-user strong{font-size:11px;color:#171b22;}
         .topbar .topbar-user small{margin-top:2px;color:#687180;font-size:9px;}
+        /* Ajuste de altura e densidade: a pagina nao rola, so o conteudo de #app */
+        @media (min-width:900px){
+            body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;min-height:0 !important}
+            body>main#app{flex:1 1 auto;min-height:0;width:100%;overflow-x:hidden;overflow-y:auto;padding:12px 24px;display:flex;flex-direction:column;gap:12px}
+            body>main#app>*{margin:0 !important}
+            body>main#app .p-5{padding:14px}
+            body>main#app .mb-6{margin-bottom:10px}
+            body>main#app #atributos-container{gap:10px;display:flex;flex-direction:column}
+            body>main#app #atributos-container>*{margin:0}
+            body>main#app #feedbacks-container{max-height:200px}
+            body>footer{flex:none;padding:6px 24px;width:100%}
+        }
         .skeleton{background:linear-gradient(90deg,#f0f0f0 25%,#e0e0e0 50%,#f0f0f0 75%);background-size:200% 100%;animation:shimmer 1.5s infinite;border-radius:6px;}
         @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
     </style>
 </head>
 <body class="bg-slate-100 font-sans min-h-screen text-slate-800">
 
-    <header class="topbar">
-        <div class="brand-group">
-            {% if not interno %}<button class="icon-button" id="drawer-toggle" type="button" aria-label="Abrir menu" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>{% endif %}
-            <div class="brand">CER III <span>&#8212; Gest&#227;o de Qualidade</span></div>
-        </div>
-        <div class="topbar-actions">
-            <div class="topbar-clock"><strong id="clock-time">--:--</strong><small id="clock-date">Carregando data...</small></div>
-            <div class="topbar-online">Sistema online</div>
-            <div class="topbar-user">
-                {% if usuario_logado %}
-                    {% if usuario_logado.foto_perfil %}
-                        <img src="{{ usuario_logado.foto_perfil.url }}" class="topbar-avatar" style="object-fit:cover;" alt="">
-                    {% else %}
-                        <span class="topbar-avatar">{{ usuario_logado.iniciais }}</span>
-                    {% endif %}
-                    <div><strong>{{ usuario_logado.nome_completo }}</strong><small>{{ usuario_logado.get_nivel_acesso_display }}</small></div>
-                {% endif %}
-            </div>
-        </div>
-    </header>
+{% include "core/_topbar.html" with titulo="Gest&#227;o de Qualidade" nome=usuario_logado.nome_completo papel=usuario_logado.get_nivel_acesso_display iniciais=usuario_logado.iniciais foto=usuario_logado.foto_perfil %}
 
     <main class="p-6 max-w-[1600px] mx-auto space-y-6" id="app">
 
