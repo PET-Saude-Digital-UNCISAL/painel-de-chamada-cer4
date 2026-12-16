@@ -20,6 +20,36 @@ SECRET_KEY = os.getenv('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
 
+# A chave assina sessoes e CSRF: sem ela, ou com uma chave de exemplo, qualquer
+# um forja sessao. Em desenvolvimento so exige que exista.
+if not SECRET_KEY:
+    raise ImproperlyConfigured(
+        'SECRET_KEY nao configurada. Gere uma com: '
+        'python -c "from django.core.management.utils import get_random_secret_key as g; print(g())"'
+    )
+if not DEBUG and (SECRET_KEY.startswith('django-insecure-') or len(SECRET_KEY) < 32):
+    raise ImproperlyConfigured('SECRET_KEY insegura para producao: use uma chave aleatoria com 32+ caracteres.')
+
+# Limite de tentativas de login (core/services/limite_login.py).
+LOGIN_MAX_FALHAS_POR_CPF = int(os.getenv('LOGIN_MAX_FALHAS_POR_CPF', '5'))
+LOGIN_MAX_FALHAS_POR_IP = int(os.getenv('LOGIN_MAX_FALHAS_POR_IP', '20'))
+LOGIN_JANELA_SEGUNDOS = int(os.getenv('LOGIN_JANELA_SEGUNDOS', str(15 * 60)))
+# Quantos proxies confiaveis ficam na frente do app (Render = 1). Define qual
+# entrada do X-Forwarded-For e o IP real do cliente; 0 usa o REMOTE_ADDR.
+NUM_PROXIES_CONFIAVEIS = int(os.getenv('NUM_PROXIES_CONFIAVEIS', '0' if DEBUG else '1'))
+
+# Fase de testes: exibe atalhos de login (usuario/senha) na tela de login.
+# Desligado por padrao; NUNCA ligar em ambiente com dados reais.
+SHOW_TEST_LOGINS = os.getenv('SHOW_TEST_LOGINS', 'False') == 'True'
+
+# Sessao e CSRF so trafegam por HTTPS fora do modo DEBUG (recomendacao do
+# `manage.py check --deploy`). No Render o TLS termina no proxy, que informa o
+# protocolo original pelo header X-Forwarded-Proto.
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 allowed_hosts_env = os.getenv('ALLOWED_HOSTS', os.getenv('ALLOWED_HOST', '127.0.0.1,localhost'))
 ALLOWED_HOSTS = [host.strip() for host in allowed_hosts_env.split(',') if host.strip()]
 
@@ -59,6 +89,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     # Depois do SessionMiddleware: le staff_usuario_id pra auditoria.
     'apps.core_domain.auditoria.middleware.AtorAtualMiddleware',
+    # Prende quem usa senha provisoria na troca de senha (le a sessao).
+    'core.middleware.TrocaSenhaObrigatoriaMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]

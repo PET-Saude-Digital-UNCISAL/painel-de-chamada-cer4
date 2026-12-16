@@ -1,10 +1,10 @@
-from django.contrib.auth.hashers import check_password, make_password
 from django.db import models
 
 from apps.core_domain.auditoria.mixins import AuditoriaMixin, ExclusaoLogicaMixin
+from apps.core_domain.senha import SenhaMixin
 
 
-class Paciente(AuditoriaMixin, ExclusaoLogicaMixin, models.Model):
+class Paciente(SenhaMixin, AuditoriaMixin, ExclusaoLogicaMixin, models.Model):
     """Cadastro de paciente, usado tanto no fluxo mobile (identificacao,
     check-in, acompanhamento) quanto como referencia para agendamentos e
     encaixes.
@@ -41,12 +41,6 @@ class Paciente(AuditoriaMixin, ExclusaoLogicaMixin, models.Model):
                 name="%(class)s_excluido_em_e_por_juntos",
             )
         ]
-
-    def set_senha(self, senha_plana: str) -> None:
-        self.senha_hash = make_password(senha_plana)
-
-    def checar_senha(self, senha_plana: str) -> bool:
-        return check_password(senha_plana, self.senha_hash)
 
     def __str__(self):
         return self.nome_completo

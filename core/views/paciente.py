@@ -28,6 +28,7 @@ from core.services import (
     registrar_checkin,
     resolver_encaixe_da_sessao,
 )
+from core.sessao import paciente_da_sessao
 
 
 @xframe_options_sameorigin
@@ -938,9 +939,7 @@ def area_paciente_view(request):
 
     """Placeholder pós-login: substituir pela próxima tela do fluxo do paciente."""
 
-    paciente_id = request.session.get("paciente_id")
-
-    if not paciente_id:
+    if not paciente_da_sessao(request):
 
         return redirect("login")
 

@@ -6,193 +6,114 @@ fatia da divisao por dominio da Fase 3 -- com ela, _legacy.py fica vazio.
 """
 
 import csv
+from datetime import timedelta
 
+from django import forms
 from django.conf import settings
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import urlencode
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_POST
 
-from core.dev_builders import build_fake_screen_list, build_mocked_screen_payload
-from core.forms import AlterarSenhaForm, MeuPerfilForm, PacientePerfilForm, UsuarioSistemaForm
-from core.importer import process_appointment_file
-from core.models import Agendamento, EncaixePaciente, NivelAcessoPermissao, Paciente, UsuarioSistema
 from core.auth_decorators import permissao_requerida, staff_required
+from core.dev_builders import build_fake_screen_list, build_mocked_screen_payload
+from core.forms import (
+    AlterarSenhaForm,
+    MeuPerfilForm,
+    PacientePerfilForm,
+    UsuarioSistemaForm,
+)
+from core.importer import process_appointment_file
+from core.models import (
+    Agendamento,
+    EncaixePaciente,
+    NivelAcessoPermissao,
+    UsuarioSistema,
+)
 from core.services import (
+    dashboard,
     get_auditoria_percurso_context,
-    get_dashboard_monitoramento_context,
     get_screen_context,
     list_patient_screens,
 )
-
-
-def _usuario_logado(request):
-
-    """Busca o UsuarioSistema da sessao atual (ou None se nao ha ninguem
-    logado) -- usado pelas telas do sistema interno pra exibir nome/cargo
-    no cabecalho sem precisar repetir essa consulta em cada view."""
-
-    uid = request.session.get("staff_usuario_id")
-
-    return UsuarioSistema.objects.filter(pk=uid).first() if uid else None
+from core.sessao import (
+    SESSAO_STAFF,
+    concluir_troca_de_senha,
+    paciente_da_sessao,
+    troca_de_senha_pendente,
+    usuario_staff_da_sessao,
+)
 
 
 @xframe_options_sameorigin
-
 @staff_required
-
 def dashboard_monitoramento_view(request):
-
     """Renderiza o dashboard de monitoramento com dados reais do banco."""
-
-    from datetime import date, datetime, timedelta
-
-
-
-    from core.models import EncaixePaciente
-
-
-
-    hoje = date.today()
-
-    agora = datetime.now()
-
-
-
-    total_hoje = EncaixePaciente.objects.filter(data_atendimento=hoje).count()
-
-    primeira_recepcao = EncaixePaciente.objects.filter(data_atendimento=hoje)[:12].count()
-
-    pendentes = EncaixePaciente.objects.filter(data_atendimento=hoje).count()
-
-
-
-    dias_semana = []
-
-    for i in range(6, -1, -1):
-
-        d = hoje - timedelta(days=i)
-
-        count = EncaixePaciente.objects.filter(data_atendimento=d).count()
-
-        dias_semana.append({"label": d.strftime("%a").upper()[:3], "height": count})
-
-
-
-    usuario = _usuario_logado(request)
-
-
-
+    hoje = dashboard.hoje()
+    indicadores = dashboard.indicadores_do_dia()
+    total_hoje = indicadores["total"]
+    pendentes = indicadores["pendentes"]
+    usuario = usuario_staff_da_sessao(request)
+    agora = timezone.localtime()
     context = {
-
         "page_title": "Monitoramento do Fluxo",
-
         "current_time": agora.strftime("%H:%M"),
-
-        "current_date": agora.strftime("%d de %B de %Y").lower(),
-
+        "current_date": dashboard.data_por_extenso(agora),
         "system_status": "Sistema online",
-
         "user": {
-
             "initial": (usuario.nome_completo[0] if usuario else "F"),
-
             "name": usuario.nome_completo if usuario else "Funcionário",
-
             "role": usuario.get_nivel_acesso_display() if usuario else "Gestão da recepção",
-
         },
-
         "kpis": [
-
             {
-
                 "title": "Check-ins recebidos",
-
                 "value": str(total_hoje),
-
                 "footer": "TOTAL VALIDADO",
-
                 "is_primary": True,
-
                 "badge_class": "green",
-
                 "badge_text": "HOJE",
-
                 "badge_direction": "up",
-
             },
-
             {
-
                 "title": "Em fluxo",
-
-                "value": str(primeira_recepcao),
-
-                "footer": "pacientes em fluxo",
-
+                "value": str(indicadores["em_fluxo"]),
+                "footer": "na fila ou em atendimento",
                 "badge_class": "green",
-
                 "badge_text": "ESTÁVEL",
-
                 "badge_direction": "up",
-
             },
-
             {
-
                 "title": "Pendências",
-
                 "value": str(pendentes),
-
-                "footer": "pacientes registrados",
-
+                "footer": "aguardando validação ou chamada",
                 "badge_class": "green" if pendentes < 20 else "red",
-
                 "badge_text": "NORMAL" if pendentes < 20 else "ALERTA",
-
                 "badge_direction": "up",
-
             },
-
             {
-
                 "title": "Atendimentos Concluídos",
-
-                "value": str(EncaixePaciente.objects.filter(data_atendimento=hoje, status=EncaixePaciente.Status.CONCLUIDO).count()),
-
+                "value": str(indicadores["concluidos"]),
                 "footer": "HOJE",
-
                 "badge_class": "green",
-
                 "badge_text": "CONCLUÍDO",
-
                 "badge_direction": "up",
-
             },
-
         ],
-
         "chart": {
-
             "title": "Visão Geral do Fluxo",
-
             "subtitle": "Entrada de pacientes por dia (últimos 7 dias)",
-
-            "bars": dias_semana,
-
+            "bars": dashboard.contagem_por_dia(hoje - timedelta(days=6), hoje, "D"),
         },
-
-
-
         "usuario_logado": usuario,
-
         "interno": request.GET.get("interno") == "1",
-
     }
-
+    for barra in context["chart"]["bars"]:
+        barra["label"] = barra["label"].upper()[:3]
     return render(request, "system/dashboard_monitoramento.html", context)
 
 
@@ -201,115 +122,10 @@ def dashboard_metrics_api(request):
     """Endpoint JSON usado pelos graficos do dashboard de monitoramento:
     aplica os mesmos filtros da tela (periodo, turno, tipo de atendimento)
     e devolve totais, percentuais e a serie historica dos ultimos dias."""
-    from datetime import date, timedelta
-    from django.db.models import Count, Avg, Q, F, DurationField, ExpressionWrapper, Value
-    from django.db.models.functions import ExtractEpoch
-    start_date = request.GET.get("start_date")
-    end_date = request.GET.get("end_date")
-    shift = request.GET.get("shift", "").upper()
-    service_type = request.GET.get("service_type", "").upper()
-    qs = EncaixePaciente.objects.all()
-    if start_date:
-        qs = qs.filter(data_atendimento__gte=start_date)
-    if end_date:
-        qs = qs.filter(data_atendimento__lte=end_date)
-    if not start_date and not end_date:
-        qs = qs.filter(data_atendimento=date.today())
-    if shift == "MANHA":
-        qs = qs.filter(criado_em__hour__lt=12)
-    elif shift == "TARDE":
-        qs = qs.filter(criado_em__hour__gte=12, criado_em__hour__lt=18)
-    elif shift == "NOITE":
-        qs = qs.filter(criado_em__hour__gte=18)
-    if service_type and service_type != "TODOS":
-        qs = qs.filter(tipos_atendimento__tipo__iexact=service_type)
-    total = qs.count()
-    concluidos = qs.filter(status=EncaixePaciente.Status.CONCLUIDO).count()
-    aguardando = qs.filter(status=EncaixePaciente.Status.AGUARDANDO).count()
-    atendimento = qs.filter(status=EncaixePaciente.Status.ATENDIMENTO).count()
-    absenteismo_count = qs.filter(status=EncaixePaciente.Status.CONCLUIDO, justificativa__icontains="falta").count()
-    absenteismo_pct = round((absenteismo_count / total * 100) if total else 0)
-    hoje = date.today()
-    ref_start = start_date or (hoje - timedelta(days=6)).isoformat()
-    ref_end = end_date or hoje.isoformat()
-    s = date.fromisoformat(ref_start)
-    e = date.fromisoformat(ref_end)
-    delta = (e - s).days
-    dias_semana = []
-    for i in range(delta + 1):
-        d = s + timedelta(days=i)
-        count = EncaixePaciente.objects.filter(data_atendimento=d).count()
-        dias_semana.append({"label": d.strftime("%d/%b"), "height": count})
-
-    # TME calculation
-    concluded_with_times = qs.filter(
-        status=EncaixePaciente.Status.CONCLUIDO,
-        chamado_em__isnull=False,
-        criado_em__isnull=False,
-    )
-    tme_total = 0
-    tme_count = 0
-    tme_by_sala = {}
-    for ep in concluded_with_times.only("chamado_em", "criado_em", "sala"):
-        diff_min = (ep.chamado_em - ep.criado_em).total_seconds() / 60.0
-        if diff_min < 0:
-            diff_min = 0
-        tme_total += diff_min
-        tme_count += 1
-        sala = ep.sala.strip() if ep.sala else "Sem sala"
-        if sala not in tme_by_sala:
-            tme_by_sala[sala] = {"total": 0, "count": 0}
-        tme_by_sala[sala]["total"] += diff_min
-        tme_by_sala[sala]["count"] += 1
-    tme_average = round(tme_total / tme_count, 1) if tme_count else 0
-    tme_by_reception = [
-        {"name": sala, "avg": round(v["total"] / v["count"], 1)}
-        for sala, v in sorted(tme_by_sala.items())
-    ]
-
-    # Absenteísmo comparison (previous period of same length)
-    prev_days = max(delta, 1)
-    prev_s = s - timedelta(days=prev_days + 1)
-    prev_e = s - timedelta(days=1)
-    prev_filter = Q(data_atendimento__gte=prev_s, data_atendimento__lte=prev_e)
-    if shift:
-        if shift == "MANHA":
-            prev_filter &= Q(criado_em__hour__lt=12)
-        elif shift == "TARDE":
-            prev_filter &= Q(criado_em__hour__gte=12, criado_em__hour__lt=18)
-        elif shift == "NOITE":
-            prev_filter &= Q(criado_em__hour__gte=18)
-    prev_qs = EncaixePaciente.objects.filter(prev_filter)
-    prev_total = prev_qs.count()
-    prev_abs_count = prev_qs.filter(
-        status=EncaixePaciente.Status.CONCLUIDO, justificativa__icontains="falta"
-    ).count()
-    prev_abs_pct = round((prev_abs_count / prev_total * 100) if prev_total else 0)
-    if prev_total and absenteismo_pct > prev_abs_pct:
-        abs_compare = f"? {absenteismo_pct - prev_abs_pct}% em relação ao período anterior"
-    elif prev_total and absenteismo_pct < prev_abs_pct:
-        abs_compare = f"? {prev_abs_pct - absenteismo_pct}% em relação ao período anterior"
-    elif prev_total:
-        abs_compare = "Estável em relação ao período anterior"
-    else:
-        abs_compare = "Sem dados do período anterior"
-
-    return JsonResponse({
-        "kpis": [
-            {"title": "Total de Atendimentos", "value": str(total), "footer": "PERÍODO"},
-            {"title": "Tempo Médio de Espera", "value": f"{tme_average} min", "footer": "MÉDIA GERAL"},
-            {"title": "Taxa de Absenteísmo", "value": f"{absenteismo_pct}%", "footer": "META <5%"},
-            {"title": "Atendimentos Concluídos", "value": str(concluidos), "footer": "HOJE"},
-        ],
-        "chart_bars": dias_semana,
-        "totals": {"total": total, "aguardando": aguardando, "atendimento": atendimento, "concluidos": concluidos},
-        "filters_applied": {"start_date": start_date or "", "end_date": end_date or "", "shift": shift or "TODOS", "service_type": service_type or "TODOS"},
-        "tme_average": tme_average,
-        "tme_by_reception": tme_by_reception,
-        "tme_reception_count": f"{len(tme_by_reception)} salas distintas",
-        "absenteismo_percentage": absenteismo_pct,
-        "absenteismo_compare": abs_compare,
-    })
+    form = dashboard.DashboardFiltrosForm(request.GET)
+    if not form.is_valid():
+        return JsonResponse({"ok": False, "erros": form.errors.get_json_data()}, status=400)
+    return JsonResponse(dashboard.metricas_dashboard(form.cleaned_data))
 
 
 @staff_required
@@ -317,128 +133,10 @@ def qualidade_metrics_api(request):
     """Endpoint JSON com as metricas de qualidade (notas medias por
     categoria da pesquisa de satisfacao) usado pela tela de Gestao de
     Qualidade."""
-    from datetime import date, timedelta
-    from django.db.models import Count, Avg
-    from apps.core_domain.models import PesquisaSatisfacao
-
-    days = int(request.GET.get("days", 30))
-    start_date = date.today() - timedelta(days=days)
-    qs = PesquisaSatisfacao.objects.filter(criado_em__date__gte=start_date)
-
-    total = qs.count()
-    avg_nota = qs.aggregate(Avg("nota"))["nota__avg"] or 0
-    avg_pct = round((avg_nota / 5) * 100)
-
-    dist = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-    for row in qs.values("nota").annotate(cnt=Count("id")):
-        dist[row["nota"]] = row["cnt"]
-
-    otimo_pct = round(((dist[4] + dist[5]) / total * 100) if total else 0)
-    bom_pct = round((dist[3] / total * 100) if total else 0)
-    regular_pct = round((dist[2] / total * 100) if total else 0)
-    ruim_pct = round((dist[1] / total * 100) if total else 0)
-
-    feedbacks = []
-    for p in qs.filter(comentario__gt="").order_by("-criado_em")[:20]:
-        nota = p.nota
-        if nota >= 4:
-            rotulo = "ÓTIMO"
-            cor_badge = "text-emerald-600 bg-emerald-50 border-emerald-100"
-        elif nota == 3:
-            rotulo = "BOM"
-            cor_badge = "text-blue-600 bg-blue-50 border-blue-100"
-        else:
-            rotulo = "RUIM"
-            cor_badge = "text-red-600 bg-red-50 border-red-100"
-        feedbacks.append({
-            "id": p.pk,
-            "nome": p.paciente_nome or "Anônimo",
-            "data": p.criado_em.strftime("%d/%m/%Y, %H:%M"),
-            "nota": nota,
-            "comentario": p.comentario,
-            "rotulo": rotulo,
-            "cor_badge": cor_badge,
-        })
-
-    kpis = [
-        {
-            "title": "Satisfação Geral",
-            "value": f"{avg_pct}%",
-            "badge": "ÓTIMO" if avg_pct >= 80 else "BOM" if avg_pct >= 60 else "REGULAR" if avg_pct >= 40 else "RUIM",
-            "badge_color": "emerald" if avg_pct >= 80 else "blue" if avg_pct >= 60 else "amber" if avg_pct >= 40 else "red",
-            "bar_color": "bg-emerald-500" if avg_pct >= 80 else "bg-blue-600" if avg_pct >= 60 else "bg-amber-500" if avg_pct >= 40 else "bg-red-500",
-        },
-        {
-            "title": "Total de Avaliações",
-            "value": str(total),
-            "badge": f"{days} dias",
-            "badge_color": "slate",
-            "bar_color": "bg-blue-600",
-            "bar_width": min(total / 50 * 100, 100),
-        },
-        {
-            "title": "Taxa de Respostas",
-            "value": f"{otimo_pct + bom_pct}%",
-            "badge": f"{otimo_pct}% ótimo",
-            "badge_color": "emerald",
-            "bar_color": "bg-emerald-500",
-            "bar_width": otimo_pct + bom_pct,
-        },
-        {
-            "title": "Nota Média",
-            "value": f"{avg_nota:.1f}",
-            "badge": f"de 5 estrelas",
-            "badge_color": "blue",
-            "bar_color": "bg-blue-600",
-            "bar_width": avg_pct,
-        },
-    ]
-
-    def _distribuicao_categoria(campo):
-        """Calcula % ótimo/bom/regular/ruim para uma nota por categoria,
-        ignorando registros antigos que não têm essa nota (coletados antes
-        da pesquisa perguntar por atributo)."""
-        sub = qs.filter(**{f"{campo}__isnull": False})
-        total_cat = sub.count()
-        if not total_cat:
-            return {"positivo": 0, "ruim": 0, "regular": 0, "bom": 0, "otimo": 0}
-        dist_cat = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-        for row in sub.values(campo).annotate(cnt=Count("id")):
-            dist_cat[row[campo]] = row["cnt"]
-        otimo_cat = round(((dist_cat[4] + dist_cat[5]) / total_cat) * 100)
-        bom_cat = round((dist_cat[3] / total_cat) * 100)
-        regular_cat = round((dist_cat[2] / total_cat) * 100)
-        ruim_cat = round((dist_cat[1] / total_cat) * 100)
-        return {"positivo": otimo_cat + bom_cat, "ruim": ruim_cat, "regular": regular_cat, "bom": bom_cat, "otimo": otimo_cat}
-
-    atributos = [
-        {"nome": "ATENDIMENTO", **_distribuicao_categoria("nota_atendimento")},
-        {"nome": "ESPERA", **_distribuicao_categoria("nota_espera")},
-        {"nome": "INSTALAÇÃO", **_distribuicao_categoria("nota_instalacao")},
-        {"nome": "PROFISSIONAL", **_distribuicao_categoria("nota_profissional")},
-        {"nome": "CLAREZA", **_distribuicao_categoria("nota_clareza")},
-    ]
-
-    alertas = []
-    baixas = qs.filter(nota__lte=2).order_by("-criado_em")[:5]
-    for p in baixas:
-        alertas.append({
-            "alerta": f"Avaliação {p.nota}?",
-            "qtd": "1",
-            "local": p.paciente_nome or "Anônimo",
-            "status": "CRÍTICO" if p.nota == 1 else "ATENÇÃO",
-            "status_color": "red" if p.nota == 1 else "amber",
-        })
-
-    return JsonResponse({
-        "kpis": kpis,
-        "atributos": atributos,
-        "feedbacks": feedbacks,
-        "alertas": alertas,
-        "total": total,
-        "media": round(avg_nota, 1),
-        "distribuicao": dist,
-    })
+    form = dashboard.QualidadeFiltrosForm(request.GET)
+    if not form.is_valid():
+        return JsonResponse({"ok": False, "erros": form.errors.get_json_data()}, status=400)
+    return JsonResponse(dashboard.metricas_qualidade(form.cleaned_data["days"]))
 
 
 @xframe_options_sameorigin
@@ -447,13 +145,15 @@ def configuracoes_view(request):
 
     """Manage access settings and persist institutional users."""
 
-    from apps.core_domain.permissions import usuario_tem_permissao
+    from apps.core_domain.permissions import niveis_gerenciaveis, usuario_tem_permissao
 
-    usuario_id = request.session.get("staff_usuario_id")
-
-    usuario_logado = UsuarioSistema.objects.filter(pk=usuario_id).first() if usuario_id else None
+    usuario_logado = usuario_staff_da_sessao(request)
 
     is_admin = bool(usuario_logado and usuario_tem_permissao(usuario_logado, "usuarios"))
+
+    pode_deletar = bool(usuario_logado and usuario_tem_permissao(usuario_logado, "deletar"))
+
+    pode_ver_auditoria = bool(usuario_logado and usuario_tem_permissao(usuario_logado, "auditoria"))
 
     tabela_vazia = not UsuarioSistema.objects.exists()
 
@@ -463,10 +163,16 @@ def configuracoes_view(request):
 
         return redirect("login")
 
+    # O modulo de Configuracoes inteiro (niveis de acesso e gestao de usuarios)
+    # exige a permissao "usuarios": recepcionista nao entra, nem para leitura.
+    if usuario_logado and not is_admin:
+
+        return render(request, "core/acesso_negado.html", {"usuario": usuario_logado}, status=403)
 
 
-    form = UsuarioSistemaForm()
 
+    niveis_permitidos = niveis_gerenciaveis(usuario_logado)
+    form = UsuarioSistemaForm(niveis_permitidos=niveis_permitidos)
     edit_form = None
 
     edit_user = None
@@ -487,7 +193,7 @@ def configuracoes_view(request):
 
         if action == "create":
 
-            form = UsuarioSistemaForm(request.POST)
+            form = UsuarioSistemaForm(request.POST, niveis_permitidos=niveis_permitidos)
 
             if form.is_valid():
 
@@ -498,10 +204,15 @@ def configuracoes_view(request):
         else:
 
             edit_user = get_object_or_404(UsuarioSistema, pk=user_id)
+            # Coordenacao nao mexe em contas de nivel superior ou igual.
+            if edit_user.nivel_acesso not in niveis_permitidos and action != "delete":
+                return render(request, "core/acesso_negado.html", {"usuario": usuario_logado}, status=403)
 
             if action == "update":
 
-                edit_form = UsuarioSistemaForm(request.POST, instance=edit_user)
+                edit_form = UsuarioSistemaForm(
+                    request.POST, instance=edit_user, niveis_permitidos=niveis_permitidos
+                )
 
                 if edit_form.is_valid():
 
@@ -518,6 +229,12 @@ def configuracoes_view(request):
                 return _configuracoes_redirect(request, "status")
 
             elif action == "delete":
+
+                # Excluir e exclusivo de quem tem a permissao "deletar" (Super Admin
+                # por padrao); "usuarios" so cobre criar/editar/ativar.
+                if not pode_deletar:
+
+                    return render(request, "core/acesso_negado.html", {"usuario": usuario_logado}, status=403)
 
                 edit_user.delete()
 
@@ -556,6 +273,14 @@ def configuracoes_view(request):
         "page_obj": page_obj,
 
         "is_admin": is_admin,
+
+        "pode_deletar": pode_deletar,
+        "niveis_gerenciaveis": [
+            (valor, rotulo) for valor, rotulo in UsuarioSistema.NivelAcesso.choices if valor in niveis_permitidos
+        ],
+        "niveis_gerenciaveis_valores": niveis_permitidos,
+
+        "pode_ver_auditoria": pode_ver_auditoria,
 
         "pode_criar": is_admin or tabela_vazia,
 
@@ -598,13 +323,10 @@ def _configuracoes_redirect(request, resultado):
 
     if request.GET.get("interno") == "1":
 
-        return redirect(
-
-            f"{reverse('sistema-interno')}?tela=configuracoes&modulo=usuarios&resultado={resultado}"
-
-        )
-
-    return redirect(f"{reverse('configuracoes')}?modulo=usuarios&resultado={resultado}")
+        query = urlencode({"tela": "configuracoes", "modulo": "usuarios", "resultado": resultado})
+        return redirect(f"{reverse('sistema-interno')}?{query}")
+    query = urlencode({"modulo": "usuarios", "resultado": resultado})
+    return redirect(f"{reverse('configuracoes')}?{query}")
 
 
 @require_POST
@@ -636,14 +358,15 @@ def salvar_permissoes_nivel_view(request):
     if nivel_acesso not in niveis_validos or not isinstance(permissoes, dict):
         return JsonResponse({"ok": False, "erro": "Dados inválidos."}, status=400)
 
-    for chave, ativo in permissoes.items():
-        if chave not in permissoes_validas:
-            continue
-        NivelAcessoPermissao.objects.update_or_create(
-            nivel_acesso=nivel_acesso,
-            permissao=chave,
-            defaults={"ativo": bool(ativo)},
-        )
+    with transaction.atomic():
+        for chave, ativo in permissoes.items():
+            if chave not in permissoes_validas:
+                continue
+            NivelAcessoPermissao.objects.update_or_create(
+                nivel_acesso=nivel_acesso,
+                permissao=chave,
+                defaults={"ativo": bool(ativo)},
+            )
 
     return JsonResponse({"ok": True})
 
@@ -662,7 +385,7 @@ def home_view(request):
 
     """Entrada do painel isolado, limitada aos dois fluxos do produto."""
 
-    request.session.pop("staff_logged_in", None)
+    request.session.pop(SESSAO_STAFF, None)
 
     return render(request, "display/home.html", {"title": "Painel de desenvolvimento"})
 
@@ -671,9 +394,15 @@ def sistema_interno_figma_view(request):
 
     """Shell do sistema interno com o Drawer aprovado no Figma."""
 
-    if not request.session.get("staff_logged_in"):
+    from apps.core_domain.permissions import usuario_tem_permissao
+
+    usuario = usuario_staff_da_sessao(request)
+
+    if not usuario:
 
         return redirect("login")
+
+    pode_configuracoes = usuario_tem_permissao(usuario, "usuarios")
 
     screens = {
 
@@ -695,19 +424,23 @@ def sistema_interno_figma_view(request):
 
     }
 
-    active_key = request.GET.get("tela", "auditoria")
+    chaves_menu = [
 
-    if active_key not in screens:
-
-        active_key = "auditoria"
-
-    navigation_items = [
-
-        {"key": key, **screens[key]}
+        key
 
         for key in ("auditoria", "monitoramento", "qualidade", "configuracoes", "perfil")
 
+        if key != "configuracoes" or pode_configuracoes
+
     ]
+
+    active_key = request.GET.get("tela", "auditoria")
+
+    if active_key not in screens or (active_key in ("configuracoes",) and not pode_configuracoes):
+
+        active_key = "auditoria"
+
+    navigation_items = [{"key": key, **screens[key]} for key in chaves_menu]
 
     return render(request, "system/sistema_interno.html", {
 
@@ -735,20 +468,17 @@ def screen_view(request, screen_slug):
 
 @xframe_options_sameorigin
 
-@permissao_requerida("auditoria")
+@permissao_requerida("checkin")
 
 def auditoria_percurso_seguranca_view(request):
 
-    """Thin view for the audit screen, keeping business data in services."""
+    """Tela "Atendimentos do Dia": o modo de atendimento da recepcao (lista/kanban,
+    chamar, iniciar, concluir, encaixe, importar/sincronizar agendamentos).
 
-    from datetime import date
+    Exige a permissao `checkin` (Modulo de Atendimento). NAO e a tela de
+    auditoria de logs -- esta fica em Configuracoes e usa `auditoria`."""
 
-
-
-    hoje = date.today()
-
-
-
+    hoje = timezone.localdate()
     resultado_import = None
 
     if request.method == "POST":
@@ -757,20 +487,10 @@ def auditoria_percurso_seguranca_view(request):
 
         if arquivo:
 
-            data_post_str = request.POST.get("data_alvo", "")
-
-            data_post = hoje
-
-            if data_post_str:
-
-                try:
-
-                    data_post = date.fromisoformat(data_post_str)
-
-                except ValueError:
-
-                    pass
-
+            try:
+                data_post = forms.DateField(required=False).clean(request.POST.get("data_alvo", "")) or hoje
+            except forms.ValidationError:
+                data_post = hoje
             resultado_import = process_appointment_file(arquivo, target_date=data_post)
 
 
@@ -799,7 +519,7 @@ def auditoria_percurso_seguranca_view(request):
 
     context["interno"] = request.GET.get("interno") == "1"
 
-    context["usuario_logado"] = _usuario_logado(request)
+    context["usuario_logado"] = usuario_staff_da_sessao(request)
 
 
 
@@ -949,7 +669,10 @@ def dev_mock_list_view(request):
 
 
 
-    qty = int(request.GET.get("qty", "6"))
+    try:
+        qty = forms.IntegerField(required=False).clean(request.GET.get("qty")) or 6
+    except forms.ValidationError:
+        qty = 6
 
     context = {
 
@@ -1024,7 +747,7 @@ def gestao_qualidade_view(request):
 
         "interno": request.GET.get("interno") == "1",
 
-        "usuario_logado": _usuario_logado(request),
+        "usuario_logado": usuario_staff_da_sessao(request),
 
     })
 
@@ -1075,6 +798,8 @@ def meu_perfil_view(request):
     resolvem qual das duas sessoes (paciente ou staff) esta ativa e
     montam um contexto no mesmo formato pra ambos os casos."""
 
+    from apps.core_domain.permissions import usuario_tem_permissao
+
     def _iniciais(nome):
 
         partes = (nome or "").split()
@@ -1104,6 +829,7 @@ def meu_perfil_view(request):
         ctx = {
 
             "interno": interno,
+            "pode_configuracoes": bool(usuario and usuario_tem_permissao(usuario, "usuarios")),
 
             "usuario": usuario,
 
@@ -1120,7 +846,8 @@ def meu_perfil_view(request):
             "papel_perfil": papel,
 
             "senha_form": AlterarSenhaForm(),
-
+            "senha_obrigatoria": troca_pendente,
+            "abrir_modal_senha": troca_pendente,
         }
 
         if extra:
@@ -1132,10 +859,11 @@ def meu_perfil_view(request):
 
 
     interno = request.GET.get("interno") == "1"
-
-
-
-    if not request.session.get("staff_logged_in") and not request.session.get("paciente_id"):
+    paciente = paciente_da_sessao(request)
+    usuario = usuario_staff_da_sessao(request)
+    # Senha provisoria: a unica coisa que o colaborador pode fazer e trocar.
+    troca_pendente = bool(usuario) and troca_de_senha_pendente(request)
+    if not paciente and not usuario:
 
         return render(request, "core/meu_perfil.html", _ctx(
 
@@ -1144,16 +872,6 @@ def meu_perfil_view(request):
             {"erro": "Sessão expirada. Faça login novamente."}
 
         ))
-
-
-
-    paciente_id = request.session.get("paciente_id")
-
-    usuario_id = request.session.get("staff_usuario_id")
-
-    paciente = Paciente.objects.filter(pk=paciente_id, paciente_ativo=True).first() if paciente_id else None
-
-    usuario = UsuarioSistema.objects.filter(pk=usuario_id).first() if usuario_id else None
 
 
 
@@ -1182,15 +900,17 @@ def meu_perfil_view(request):
             senha_form = AlterarSenhaForm(request.POST, instancia=instancia)
 
             if senha_form.is_valid():
-
                 instancia.set_senha(senha_form.cleaned_data["nova_senha"])
-
-                instancia.save(update_fields=["senha_hash", "atualizado_em"])
-
+                campos = ["senha_hash", "atualizado_em"]
+                if isinstance(instancia, UsuarioSistema) and instancia.deve_trocar_senha:
+                    instancia.deve_trocar_senha = False
+                    campos.append("deve_trocar_senha")
+                instancia.save(update_fields=campos)
+                if troca_pendente:
+                    concluir_troca_de_senha(request)
+                    return redirect("sistema-interno")
                 return render(request, "core/meu_perfil.html", _ctx(
-
                     interno, usuario, paciente, form, {"senha_sucesso": True}
-
                 ))
 
             return render(request, "core/meu_perfil.html", _ctx(
@@ -1227,38 +947,14 @@ def dashboard_metrics_export(request):
     """Gera um CSV pra download com os mesmos filtros e dados do dashboard
     de monitoramento -- pensado pra alguem levar os numeros pra fora do
     sistema (planilha, relatorio)."""
-    import csv
-    from datetime import date, timedelta
-
-    start_date = request.GET.get("start_date")
-    end_date = request.GET.get("end_date")
-    shift = request.GET.get("shift", "").upper()
-    service_type = request.GET.get("service_type", "").upper()
-
-    qs = EncaixePaciente.objects.all()
-
-    if start_date:
-        qs = qs.filter(data_atendimento__gte=start_date)
-    if end_date:
-        qs = qs.filter(data_atendimento__lte=end_date)
-    if not start_date and not end_date:
-        qs = qs.filter(data_atendimento=date.today())
-
-    if shift == "MANHA":
-        qs = qs.filter(criado_em__hour__lt=12)
-    elif shift == "TARDE":
-        qs = qs.filter(criado_em__hour__gte=12, criado_em__hour__lt=18)
-    elif shift == "NOITE":
-        qs = qs.filter(criado_em__hour__gte=18)
-
-    if service_type and service_type != "TODOS":
-        qs = qs.filter(tipos_atendimento__tipo__iexact=service_type)
-
+    form = dashboard.DashboardFiltrosForm(request.GET)
+    if not form.is_valid():
+        return JsonResponse({"ok": False, "erros": form.errors.get_json_data()}, status=400)
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = 'attachment; filename="dashboard_metrics.csv"'
     writer = csv.writer(response)
     writer.writerow(["Senha", "Paciente", "CPF", "Data", "Status", "Sala", "Criado em", "Chamado em"])
-    for e in qs.iterator():
+    for e in dashboard.filtrar_encaixes(form.cleaned_data).iterator():
         writer.writerow([
             e.senha,
             e.nome_completo,
@@ -1266,27 +962,24 @@ def dashboard_metrics_export(request):
             e.data_atendimento,
             e.status,
             e.sala,
-            e.criado_em.strftime("%d/%m/%Y %H:%M") if e.criado_em else "",
-            e.chamado_em.strftime("%d/%m/%Y %H:%M") if e.chamado_em else "",
+            dashboard.formatar_data_hora(e.criado_em),
+            dashboard.formatar_data_hora(e.chamado_em),
         ])
     return response
 
 
 @staff_required
-
 @require_POST
-
 def sincronizar_agendamentos_view(request):
-
     """Aciona manualmente a sincronizacao de agendamentos do dia
     (core.integrador.sincronizar_agendamentos) a partir da tela -- mesma
     logica usada pelo comando de management, so que disparada por um
     clique em vez de agendada."""
-
-    from datetime import date
     from core.integrador import sincronizar_agendamentos
 
-    data_str = request.POST.get("data", "")
-    data_alvo = date.fromisoformat(data_str) if data_str else None
-    resultado = sincronizar_agendamentos(data_alvo=data_alvo)
-    return JsonResponse(resultado)
+    campo = forms.DateField(required=False)
+    try:
+        data_alvo = campo.clean(request.POST.get("data", ""))
+    except forms.ValidationError:
+        return JsonResponse({"ok": False, "erro": "Data inválida (use AAAA-MM-DD)."}, status=400)
+    return JsonResponse(sincronizar_agendamentos(data_alvo=data_alvo))

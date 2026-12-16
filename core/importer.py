@@ -21,6 +21,7 @@ from typing import Any, Optional
 from django.db import transaction
 from django.utils import timezone
 
+from apps.core_domain.business_rules import apenas_digitos
 from core.models import Agendamento, Paciente
 
 
@@ -93,11 +94,6 @@ class ResultadoImportacao:
     pacientes_criados: int = 0
 
 
-def _apenas_digitos(valor: str) -> str:
-    """Remove tudo que nao for digito do CPF vindo da planilha."""
-    return re.sub(r"\D", "", valor)
-
-
 def _normalizar_data(valor: Any) -> Optional[date]:
     """Tenta interpretar a data de nascimento em varios formatos comuns de
     planilha (incluindo already-parsed date/datetime do openpyxl, e
@@ -150,7 +146,7 @@ def _parse_linha_dict(linha: dict) -> LinhaImportada:
     formato de origem) numa LinhaImportada, ja validando nome e CPF --
     e o ponto comum por onde todo leitor de formato passa."""
     nome = _extrair_coluna(linha, ["nome_completo", "nome do paciente", "paciente", "nome"])
-    cpf = _apenas_digitos(_extrair_coluna(linha, ["cpf"]))
+    cpf = apenas_digitos(_extrair_coluna(linha, ["cpf"]))
     data_nasc = _normalizar_data(_extrair_coluna(linha, ["data_nascimento", "data de nascimento", "nascimento"]))
     nome_mae = _extrair_coluna(linha, ["nome_mae", "nome da mae", "nome da mãe", "mae"])
     tipo = _normalizar_tipo_atendimento(_extrair_coluna(linha, ["tipo_atendimento", "tipo de atendimento", "atendimento", "tipo", "servico", "serviço"]))

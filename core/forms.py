@@ -1,9 +1,11 @@
-import re
 
 from django import forms
 
-from core.business_rules import cpf_e_valido
+from apps.core_domain.senha import validar_senha_nova
+from core.business_rules import apenas_digitos, cpf_e_valido
 from core.models import Paciente, TipoAtendimentoEncaixe, UsuarioSistema
+from core.services.autenticacao import autenticar_credenciais
+from core.services.limite_login import LoginBloqueado
 
 
 class EncaixeForm(forms.Form):
@@ -45,15 +47,54 @@ class UsuarioSistemaForm(forms.ModelForm):
     """Formulário de cadastro/edição de colaborador na tela de Configurações."""
 
     cpf = forms.CharField(max_length=14)
+    # Nao existe no model (la fica so o hash). Obrigatoria ao cadastrar; ao
+    # editar, preenche-la redefine a senha. Em ambos os casos o colaborador
+    # precisa trocar a senha no proximo acesso.
+    senha_provisoria = forms.CharField(
+        required=False,
+        label="Senha provisória",
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
 
     class Meta:
         model = UsuarioSistema
         fields = ("nome_completo", "email_institucional", "cpf", "nivel_acesso", "usuario_ativo")
 
+    def __init__(self, *args, niveis_permitidos=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Restringe os niveis que quem esta logado pode atribuir (o select da
+        # tela tambem so oferece esses, mas a regra valida aqui, no servidor).
+        if niveis_permitidos is not None:
+            self.fields["nivel_acesso"].choices = [
+                (valor, rotulo)
+                for valor, rotulo in self.fields["nivel_acesso"].choices
+                if valor in niveis_permitidos
+            ]
+
+    def clean_senha_provisoria(self):
+        senha = self.cleaned_data["senha_provisoria"]
+        if not senha:
+            if self.instance.pk is None:
+                raise forms.ValidationError("Defina uma senha provisória para o primeiro acesso.")
+            return ""
+        validar_senha_nova(senha)
+        return senha
+
+    def save(self, commit=True):
+        usuario = super().save(commit=False)
+        senha = self.cleaned_data.get("senha_provisoria")
+        if senha:
+            usuario.set_senha(senha)
+            usuario.deve_trocar_senha = True
+        if commit:
+            usuario.save()
+        return usuario
     def clean_cpf(self):
-        digits = re.sub(r"\D", "", self.cleaned_data["cpf"])
+        digits = apenas_digitos(self.cleaned_data["cpf"])
         if len(digits) != 11:
             raise forms.ValidationError("Informe um CPF com 11 dígitos.")
+        if not cpf_e_valido(digits):
+            raise forms.ValidationError("CPF inválido.")
         return digits
 
 
@@ -124,9 +165,8 @@ class IdentificacaoForm(forms.Form):
     )
 
     def clean_cpf(self):
-        import re
         cpf = self.cleaned_data["cpf"]
-        return re.sub(r"\D", "", cpf)
+        return apenas_digitos(cpf)
 
 
 class MeuPerfilForm(forms.ModelForm):
@@ -153,7 +193,6 @@ class AlterarSenhaForm(forms.Form):
     )
     nova_senha = forms.CharField(
         label="Nova senha",
-        min_length=8,
         widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
     )
     confirmar_nova_senha = forms.CharField(
@@ -170,6 +209,11 @@ class AlterarSenhaForm(forms.Form):
         if not self.instancia or not self.instancia.checar_senha(senha_atual):
             raise forms.ValidationError("A senha atual informada está incorreta.")
         return senha_atual
+
+    def clean_nova_senha(self):
+        nova_senha = self.cleaned_data["nova_senha"]
+        validar_senha_nova(nova_senha)
+        return nova_senha
 
     def clean(self):
         cleaned = super().clean()
@@ -218,29 +262,32 @@ class LoginPacienteForm(forms.Form):
         cpf = self.cleaned_data["cpf"]
         if not cpf_e_valido(cpf):
             raise forms.ValidationError("CPF inválido.")
-        return re.sub(r"\D", "", cpf)
+        return apenas_digitos(cpf)
+
+    def __init__(self, *args, ip="", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.ip = ip
 
     def clean(self):
         # Um unico formulario de login serve tanto pro paciente quanto pro
-        # colaborador: tenta autenticar como UsuarioSistema primeiro e,
-        # nao dando certo, tenta como Paciente. Guarda em cleaned_data qual
+        # colaborador. A regra de autenticacao mora em
+        # core.services.autenticacao; aqui so guardamos em cleaned_data qual
         # dos dois autenticou pra view decidir pra onde redirecionar.
         cleaned = super().clean()
         cpf = cleaned.get("cpf")
         senha = cleaned.get("senha")
 
         if cpf and senha:
-            usuario = UsuarioSistema.objects.filter(cpf=cpf, usuario_ativo=True).first()
-            if usuario and usuario.checar_senha(senha):
+            try:
+                usuario, paciente = autenticar_credenciais(cpf, senha, ip=self.ip)
+            except LoginBloqueado as erro:
+                raise forms.ValidationError(str(erro)) from erro
+            if usuario:
                 cleaned["usuario_autenticado"] = usuario
-                return cleaned
-
-            paciente = Paciente.objects.filter(cpf=cpf, paciente_ativo=True).first()
-            if paciente and paciente.checar_senha(senha):
+            elif paciente:
                 cleaned["paciente_autenticado"] = paciente
-                return cleaned
-
-            raise forms.ValidationError("CPF ou senha inválidos.")
+            else:
+                raise forms.ValidationError("CPF ou senha inválidos.")
         return cleaned
 
 
@@ -249,7 +296,6 @@ class CadastroPacienteForm(forms.ModelForm):
 
     senha = forms.CharField(
         label="Senha",
-        min_length=8,
         widget=forms.PasswordInput(
             attrs={
                 "class": "campo-input",
@@ -301,6 +347,11 @@ class CadastroPacienteForm(forms.ModelForm):
             ),
         }
 
+    def clean_senha(self):
+        senha = self.cleaned_data["senha"]
+        validar_senha_nova(senha)
+        return senha
+
     def clean_nome_completo(self):
         nome = self.cleaned_data["nome_completo"].strip()
         if len(nome.split()) < 2:
@@ -308,7 +359,7 @@ class CadastroPacienteForm(forms.ModelForm):
         return nome.title()
 
     def clean_cpf(self):
-        digits = re.sub(r"\D", "", self.cleaned_data["cpf"])
+        digits = apenas_digitos(self.cleaned_data["cpf"])
         if not cpf_e_valido(digits):
             raise forms.ValidationError("CPF inválido.")
         if Paciente.objects.filter(cpf=digits).exists():
