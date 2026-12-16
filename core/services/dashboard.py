@@ -97,6 +97,25 @@ def contagem_por_dia(inicio, fim, formato_rotulo="d/M"):
     ]
 
 
+def indicadores_do_dia():
+    """KPIs do dashboard para hoje, numa unica consulta.
+
+    - total: check-ins recebidos no dia.
+    - em_fluxo: pacientes ainda dentro do fluxo (validacao, fila, chamado ou
+      em atendimento) -- ja saiu quem concluiu ou ficou ausente.
+    - pendentes: pacientes que ainda aguardam a recepcao (validar o
+      check-in ou ser chamado).
+    - concluidos: atendimentos finalizados.
+    """
+    S = EncaixePaciente.Status
+    return EncaixePaciente.objects.filter(data_atendimento=hoje()).aggregate(
+        total=Count("id"),
+        em_fluxo=Count("id", filter=Q(status__in=(S.VALIDACAO, S.AGUARDANDO, S.CHAMADO, S.ATENDIMENTO))),
+        pendentes=Count("id", filter=Q(status__in=(S.VALIDACAO, S.AGUARDANDO))),
+        concluidos=Count("id", filter=Q(status=S.CONCLUIDO)),
+    )
+
+
 def _minutos(duracao):
     return round(duracao.total_seconds() / 60.0, 1) if duracao else 0
 

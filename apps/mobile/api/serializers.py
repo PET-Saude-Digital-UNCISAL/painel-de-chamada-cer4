@@ -1,9 +1,8 @@
-import re
 
 from rest_framework import serializers
 
-from apps.core_domain.models import Paciente, EncaixePaciente, TipoAtendimentoEncaixe
-from apps.core_domain.business_rules import cpf_e_valido
+from apps.core_domain.business_rules import apenas_digitos, cpf_e_valido
+from apps.core_domain.models import EncaixePaciente, Paciente, TipoAtendimentoEncaixe
 from apps.core_domain.senha import validar_senha_nova
 from core.services import autenticar_paciente, registrar_encaixe
 from core.services.limite_login import LoginBloqueado, ip_do_cliente
@@ -70,7 +69,7 @@ class PacienteLoginSerializer(serializers.Serializer):
         if not cpf_e_valido(value):
             raise serializers.ValidationError("CPF inválido.")
         # O banco guarda so os digitos; aceita tambem "000.000.000-00".
-        return re.sub(r"\D", "", value)
+        return apenas_digitos(value)
 
     def validate(self, data):
         request = self.context.get("request")
@@ -151,6 +150,7 @@ class PesquisaSatisfacaoSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         from datetime import date
+
         from apps.core_domain.models import PesquisaSatisfacao
 
         cpf = attrs["cpf"]

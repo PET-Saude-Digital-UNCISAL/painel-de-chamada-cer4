@@ -20,6 +20,22 @@ def usuario_tem_permissao(usuario, permissao: str) -> bool:
     ).exists()
 
 
+def niveis_gerenciaveis(ator) -> list[str]:
+    """Niveis de acesso que `ator` pode criar/editar/ativar/inativar.
+
+    Evita escalada de privilegio: so o Super Admin gerencia qualquer nivel;
+    os demais (coordenacao) gerenciam apenas recepcionistas -- nunca contas
+    de nivel igual ou superior ao seu. `ator=None` (bootstrap do primeiro
+    usuario, tabela vazia) nao tem restricao.
+    """
+    from apps.core_domain.models import UsuarioSistema
+
+    N = UsuarioSistema.NivelAcesso
+    if ator is None or ator.nivel_acesso == N.SUPER_ADMIN:
+        return [valor for valor, _ in N.choices]
+    return [N.RECEPCIONISTA]
+
+
 def permissoes_do_nivel(nivel_acesso: str) -> set[str]:
     """Retorna o conjunto de chaves de permissão ativas para um nível."""
     return set(

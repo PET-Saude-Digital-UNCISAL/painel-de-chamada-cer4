@@ -1,9 +1,8 @@
-import re
 
 from django import forms
 
 from apps.core_domain.senha import validar_senha_nova
-from core.business_rules import cpf_e_valido
+from core.business_rules import apenas_digitos, cpf_e_valido
 from core.models import Paciente, TipoAtendimentoEncaixe, UsuarioSistema
 from core.services.autenticacao import autenticar_credenciais
 from core.services.limite_login import LoginBloqueado
@@ -61,6 +60,17 @@ class UsuarioSistemaForm(forms.ModelForm):
         model = UsuarioSistema
         fields = ("nome_completo", "email_institucional", "cpf", "nivel_acesso", "usuario_ativo")
 
+    def __init__(self, *args, niveis_permitidos=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Restringe os niveis que quem esta logado pode atribuir (o select da
+        # tela tambem so oferece esses, mas a regra valida aqui, no servidor).
+        if niveis_permitidos is not None:
+            self.fields["nivel_acesso"].choices = [
+                (valor, rotulo)
+                for valor, rotulo in self.fields["nivel_acesso"].choices
+                if valor in niveis_permitidos
+            ]
+
     def clean_senha_provisoria(self):
         senha = self.cleaned_data["senha_provisoria"]
         if not senha:
@@ -80,7 +90,7 @@ class UsuarioSistemaForm(forms.ModelForm):
             usuario.save()
         return usuario
     def clean_cpf(self):
-        digits = re.sub(r"\D", "", self.cleaned_data["cpf"])
+        digits = apenas_digitos(self.cleaned_data["cpf"])
         if len(digits) != 11:
             raise forms.ValidationError("Informe um CPF com 11 dígitos.")
         if not cpf_e_valido(digits):
@@ -155,9 +165,8 @@ class IdentificacaoForm(forms.Form):
     )
 
     def clean_cpf(self):
-        import re
         cpf = self.cleaned_data["cpf"]
-        return re.sub(r"\D", "", cpf)
+        return apenas_digitos(cpf)
 
 
 class MeuPerfilForm(forms.ModelForm):
@@ -253,7 +262,7 @@ class LoginPacienteForm(forms.Form):
         cpf = self.cleaned_data["cpf"]
         if not cpf_e_valido(cpf):
             raise forms.ValidationError("CPF inválido.")
-        return re.sub(r"\D", "", cpf)
+        return apenas_digitos(cpf)
 
     def __init__(self, *args, ip="", **kwargs):
         super().__init__(*args, **kwargs)
@@ -350,7 +359,7 @@ class CadastroPacienteForm(forms.ModelForm):
         return nome.title()
 
     def clean_cpf(self):
-        digits = re.sub(r"\D", "", self.cleaned_data["cpf"])
+        digits = apenas_digitos(self.cleaned_data["cpf"])
         if not cpf_e_valido(digits):
             raise forms.ValidationError("CPF inválido.")
         if Paciente.objects.filter(cpf=digits).exists():

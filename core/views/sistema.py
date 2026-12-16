@@ -19,23 +19,33 @@ from django.utils.http import urlencode
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_POST
 
-from core.dev_builders import build_fake_screen_list, build_mocked_screen_payload
-from core.forms import AlterarSenhaForm, MeuPerfilForm, PacientePerfilForm, UsuarioSistemaForm
-from core.importer import process_appointment_file
-from core.models import Agendamento, EncaixePaciente, NivelAcessoPermissao, UsuarioSistema
 from core.auth_decorators import permissao_requerida, staff_required
+from core.dev_builders import build_fake_screen_list, build_mocked_screen_payload
+from core.forms import (
+    AlterarSenhaForm,
+    MeuPerfilForm,
+    PacientePerfilForm,
+    UsuarioSistemaForm,
+)
+from core.importer import process_appointment_file
+from core.models import (
+    Agendamento,
+    EncaixePaciente,
+    NivelAcessoPermissao,
+    UsuarioSistema,
+)
+from core.services import (
+    dashboard,
+    get_auditoria_percurso_context,
+    get_screen_context,
+    list_patient_screens,
+)
 from core.sessao import (
     SESSAO_STAFF,
     concluir_troca_de_senha,
     paciente_da_sessao,
     troca_de_senha_pendente,
     usuario_staff_da_sessao,
-)
-from core.services import dashboard
-from core.services import (
-    get_auditoria_percurso_context,
-    get_screen_context,
-    list_patient_screens,
 )
 
 
@@ -44,11 +54,9 @@ from core.services import (
 def dashboard_monitoramento_view(request):
     """Renderiza o dashboard de monitoramento com dados reais do banco."""
     hoje = dashboard.hoje()
-    encaixes_hoje = EncaixePaciente.objects.filter(data_atendimento=hoje)
-    total_hoje = encaixes_hoje.count()
-    concluidos = encaixes_hoje.filter(status=EncaixePaciente.Status.CONCLUIDO).count()
-    em_fluxo = min(total_hoje, 12)
-    pendentes = total_hoje
+    indicadores = dashboard.indicadores_do_dia()
+    total_hoje = indicadores["total"]
+    pendentes = indicadores["pendentes"]
     usuario = usuario_staff_da_sessao(request)
     agora = timezone.localtime()
     context = {
@@ -73,8 +81,8 @@ def dashboard_monitoramento_view(request):
             },
             {
                 "title": "Em fluxo",
-                "value": str(em_fluxo),
-                "footer": "pacientes em fluxo",
+                "value": str(indicadores["em_fluxo"]),
+                "footer": "na fila ou em atendimento",
                 "badge_class": "green",
                 "badge_text": "ESTÁVEL",
                 "badge_direction": "up",
@@ -82,14 +90,14 @@ def dashboard_monitoramento_view(request):
             {
                 "title": "Pendências",
                 "value": str(pendentes),
-                "footer": "pacientes registrados",
+                "footer": "aguardando validação ou chamada",
                 "badge_class": "green" if pendentes < 20 else "red",
                 "badge_text": "NORMAL" if pendentes < 20 else "ALERTA",
                 "badge_direction": "up",
             },
             {
                 "title": "Atendimentos Concluídos",
-                "value": str(concluidos),
+                "value": str(indicadores["concluidos"]),
                 "footer": "HOJE",
                 "badge_class": "green",
                 "badge_text": "CONCLUÍDO",
@@ -137,7 +145,7 @@ def configuracoes_view(request):
 
     """Manage access settings and persist institutional users."""
 
-    from apps.core_domain.permissions import usuario_tem_permissao
+    from apps.core_domain.permissions import niveis_gerenciaveis, usuario_tem_permissao
 
     usuario_logado = usuario_staff_da_sessao(request)
 
@@ -163,8 +171,8 @@ def configuracoes_view(request):
 
 
 
-    form = UsuarioSistemaForm()
-
+    niveis_permitidos = niveis_gerenciaveis(usuario_logado)
+    form = UsuarioSistemaForm(niveis_permitidos=niveis_permitidos)
     edit_form = None
 
     edit_user = None
@@ -185,7 +193,7 @@ def configuracoes_view(request):
 
         if action == "create":
 
-            form = UsuarioSistemaForm(request.POST)
+            form = UsuarioSistemaForm(request.POST, niveis_permitidos=niveis_permitidos)
 
             if form.is_valid():
 
@@ -196,10 +204,15 @@ def configuracoes_view(request):
         else:
 
             edit_user = get_object_or_404(UsuarioSistema, pk=user_id)
+            # Coordenacao nao mexe em contas de nivel superior ou igual.
+            if edit_user.nivel_acesso not in niveis_permitidos and action != "delete":
+                return render(request, "core/acesso_negado.html", {"usuario": usuario_logado}, status=403)
 
             if action == "update":
 
-                edit_form = UsuarioSistemaForm(request.POST, instance=edit_user)
+                edit_form = UsuarioSistemaForm(
+                    request.POST, instance=edit_user, niveis_permitidos=niveis_permitidos
+                )
 
                 if edit_form.is_valid():
 
@@ -262,6 +275,10 @@ def configuracoes_view(request):
         "is_admin": is_admin,
 
         "pode_deletar": pode_deletar,
+        "niveis_gerenciaveis": [
+            (valor, rotulo) for valor, rotulo in UsuarioSistema.NivelAcesso.choices if valor in niveis_permitidos
+        ],
+        "niveis_gerenciaveis_valores": niveis_permitidos,
 
         "pode_ver_auditoria": pode_ver_auditoria,
 
@@ -781,6 +798,8 @@ def meu_perfil_view(request):
     resolvem qual das duas sessoes (paciente ou staff) esta ativa e
     montam um contexto no mesmo formato pra ambos os casos."""
 
+    from apps.core_domain.permissions import usuario_tem_permissao
+
     def _iniciais(nome):
 
         partes = (nome or "").split()
@@ -810,6 +829,7 @@ def meu_perfil_view(request):
         ctx = {
 
             "interno": interno,
+            "pode_configuracoes": bool(usuario and usuario_tem_permissao(usuario, "usuarios")),
 
             "usuario": usuario,
 

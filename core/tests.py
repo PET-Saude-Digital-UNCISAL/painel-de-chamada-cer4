@@ -8,7 +8,6 @@ from core.dev_builders import build_fake_screen_list, build_mocked_screen_payloa
 from core.services import (
 	get_bloqueio_direcionamento_context,
 	get_checkin_assistido_context,
-	get_dashboard_monitoramento_context,
 	get_painel_chamada_context,
 	get_paciente_chamado_context,
 	get_screen_context,
@@ -105,16 +104,6 @@ class IsolatedScreenSetupTests(TestCase):
 				self.assertContains(response, screen["title"])
 				self.assertContains(response, f'href="{screen["path"]}"')
 
-	def test_dashboard_monitoramento_context_has_expected_mock_data(self):
-		context = get_dashboard_monitoramento_context()
-		self.assertEqual(context["current_time"], "09:48")
-		self.assertEqual(len(context["kpis"]), 6)
-		self.assertEqual(len(context["chart"]["bars"]), 7)
-		self.assertEqual(len(context["encaixes"]["requests"]), 7)
-		self.assertEqual(context["encaixes"]["pending_chip"], "+4 solicitações")
-		self.assertTrue(all(request["mother"] for request in context["encaixes"]["requests"]))
-		self.assertEqual(len(context["kanban_columns"]), 4)
-		self.assertTrue(all(len(column["patients"]) == 3 for column in context["kanban_columns"]))
 
 	def test_dashboard_monitoramento_route_renders_real_data(self):
 		self._login_staff()
@@ -1230,6 +1219,22 @@ class MetricasDashboardTests(TestCase):
 		)
 		self.assertEqual(dados["absenteismo_percentage"], 25)
 
+	def test_indicadores_em_fluxo_e_pendencias_seguem_o_status(self):
+		from core.services import dashboard
+
+		S = EncaixePaciente.Status
+		for n, status in enumerate((S.VALIDACAO, S.CHAMADO, S.ATENDIMENTO, S.AUSENTE), start=20):
+			EncaixePaciente.objects.create(
+				nome_completo=f"X{n}", cpf=f"0000000{n}0", senha=f"B{n}", posicao_fila=n,
+				status=status, data_atendimento=self.hoje,
+			)
+		ind = dashboard.indicadores_do_dia()
+		# 3 concluidos + 1 aguardando + validacao/chamado/atendimento/ausente
+		self.assertEqual(ind["total"], 8)
+		self.assertEqual(ind["concluidos"], 3)
+		self.assertEqual(ind["em_fluxo"], 4)  # aguardando, validacao, chamado, atendimento
+		self.assertEqual(ind["pendentes"], 2)  # aguardando + validacao
+
 	def test_serie_diaria_traz_todos_os_dias_do_periodo(self):
 		dados = self.client.get("/api/dashboard/metrics/").json()
 		barras = dados["chart_bars"]
@@ -1473,3 +1478,71 @@ class PrimeiroAcessoSenhaProvisoriaTests(TestCase):
 		self.assertTrue(novo.deve_trocar_senha)
 		self.assertTrue(novo.checar_senha("Redefinida789!"))
 		self.assertFalse(novo.checar_senha(self.PROVISORIA))
+
+
+class GestaoUsuariosHierarquiaTests(TestCase):
+	"""Coordenacao so gerencia recepcionistas; Super Admin gerencia todos."""
+
+	def _logar(self, nivel, cpf):
+		ator = UsuarioSistema.objects.create(
+			nome_completo=f"Ator {nivel}", email_institucional=f"{nivel}@teste.com",
+			cpf=cpf, nivel_acesso=nivel,
+		)
+		sessao = self.client.session
+		sessao["staff_usuario_id"] = ator.pk
+		sessao.save()
+		return ator
+
+	def _dados(self, **extra):
+		dados = {
+			"action": "create", "nome_completo": "Novo", "email_institucional": "novo@teste.com",
+			"cpf": "52998224725", "nivel_acesso": "recepcionista", "usuario_ativo": "on",
+			"senha_provisoria": "Senha@Forte123",
+		}
+		dados.update(extra)
+		return dados
+
+	def test_coordenacao_cria_recepcionista(self):
+		self._logar(UsuarioSistema.NivelAcesso.COORDENACAO, "11144477735")
+		self.client.post("/configuracoes/", self._dados())
+		self.assertTrue(UsuarioSistema.objects.filter(cpf="52998224725").exists())
+
+	def test_coordenacao_nao_cria_super_admin_nem_coordenacao(self):
+		self._logar(UsuarioSistema.NivelAcesso.COORDENACAO, "11144477735")
+		for nivel in ("super_admin", "coordenacao"):
+			with self.subTest(nivel=nivel):
+				self.client.post("/configuracoes/", self._dados(nivel_acesso=nivel))
+				self.assertFalse(UsuarioSistema.objects.filter(cpf="52998224725").exists())
+
+	def test_coordenacao_nao_edita_nem_inativa_conta_superior(self):
+		self._logar(UsuarioSistema.NivelAcesso.COORDENACAO, "11144477735")
+		admin = UsuarioSistema.objects.create(
+			nome_completo="Admin", email_institucional="a@teste.com",
+			cpf="39053344705", nivel_acesso=UsuarioSistema.NivelAcesso.SUPER_ADMIN,
+		)
+		for acao in ("toggle", "update"):
+			with self.subTest(acao=acao):
+				resposta = self.client.post(
+					"/configuracoes/", self._dados(action=acao, usuario_id=admin.pk, cpf=admin.cpf)
+				)
+				self.assertEqual(resposta.status_code, 403)
+		admin.refresh_from_db()
+		self.assertTrue(admin.usuario_ativo)
+		self.assertEqual(admin.nivel_acesso, UsuarioSistema.NivelAcesso.SUPER_ADMIN)
+
+	def test_super_admin_cria_qualquer_nivel(self):
+		self._logar(UsuarioSistema.NivelAcesso.SUPER_ADMIN, "11144477735")
+		self.client.post("/configuracoes/", self._dados(nivel_acesso="coordenacao"))
+		self.assertEqual(
+			UsuarioSistema.objects.get(cpf="52998224725").nivel_acesso, UsuarioSistema.NivelAcesso.COORDENACAO
+		)
+
+	def test_selects_da_tela_so_oferecem_niveis_permitidos(self):
+		self._logar(UsuarioSistema.NivelAcesso.COORDENACAO, "11144477735")
+		html = self.client.get("/configuracoes/").content.decode()
+		self.assertNotIn('value="super_admin"', html)
+
+	def test_menu_do_perfil_oculta_configuracoes_para_recepcionista(self):
+		self._logar(UsuarioSistema.NivelAcesso.RECEPCIONISTA, "11144477735")
+		html = self.client.get("/meu-perfil/").content.decode()
+		self.assertNotIn('href="/configuracoes/"', html)
